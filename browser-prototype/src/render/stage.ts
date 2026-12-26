@@ -12,6 +12,7 @@ import {
   PCFShadowMap,
   PerspectiveCamera,
   Scene,
+  type ShaderMaterial,
   Vector3,
   WebGLRenderer,
   WebGLRenderTarget,
@@ -20,6 +21,7 @@ import type { Level } from '../sim/layout.ts';
 import { type BakeQuality, ShadowView } from './light.ts';
 import { depthOnly, U } from './materials.ts';
 import { Post } from './post.ts';
+import { compileTogether } from './surfaces.ts';
 
 export type Tier = 'low' | 'medium' | 'high';
 
@@ -159,6 +161,18 @@ export class Stage {
   rescale(scale: number): void {
     this.scale = scale;
     this.resize(this.size.w, this.size.h);
+  }
+
+  /** Have the driver compile everything in the scene, all at once, while something else is going on. */
+  async compile(): Promise<void> {
+    const { renderer } = this;
+    renderer.setRenderTarget(this.post.main);
+    const scene = renderer.compileAsync(this.scene, this.camera);
+    const rest = compileTogether(renderer, this.post.materials);
+    renderer.setRenderTarget(this.moving.target);
+    const depth = compileTogether(renderer, [this.depthSolid, this.depthInstanced, ...(this.depthPeople ? [this.depthPeople as ShaderMaterial] : [])]);
+    renderer.setRenderTarget(null);
+    await Promise.all([scene, rest, depth]);
   }
 
   /** Stock moved or furniture changed: redraw the building's shadow next frame. */

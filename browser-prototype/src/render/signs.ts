@@ -470,7 +470,7 @@ function pictures(s: Sheet): void {
   s.put('facade', 1700, 280, (c, w, h) => {
     c.clearRect(0, 0, w, h);
     wren(c, 150, 262, 250, { ink: INK.ink, body: INK.linen, key: INK.mustard, line: 0.9 });
-    write(c, 'Flatpack Empire', 316, 204, { size: 196, weight: 800, tracking: -7 });
+    fit(c, 'Flatpack Empire', 316, 204, w - 330, { size: 196, weight: 800, tracking: -7 });
   });
   s.put('spines', 512, 128, (c, w, h) => {
     const inks = [INK.clay, INK.cobalt, INK.birch, INK.pine, INK.mustard, INK.linen, '#5b6670', '#a4553a', '#3b4652', INK.sage];

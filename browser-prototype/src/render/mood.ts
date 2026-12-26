@@ -57,6 +57,8 @@ export interface Mood extends Weather {
   daylight: number;
   /** How bright it is where the player is standing: how far the pupils should open. */
   open: number;
+  /** Low sun on snow, for whoever is out in it. */
+  glare: number;
 }
 
 export class Light {
@@ -148,6 +150,6 @@ export class Light {
     const upstairs = eye.y > 4.8 && eye.x < -3.9;
     const here: Feed = eye.z > 34 || eye.z < -34 ? 'outside' : eye.x > -4 ? (eye.z > 13 ? 'tills' : 'warehouse') : upstairs ? (eye.z > 17 ? 'restaurant' : 'showroom') : eye.z > 17 && eye.x < -29 ? 'lobby' : eye.z < -15 ? 'staff' : 'market';
     const open = here === 'outside' ? 0.25 + 0.75 * day : Math.max(this.ceiling[here], this.lamp[here] * 0.62, day * (here === 'lobby' || here === 'restaurant' ? 0.8 : 0.3));
-    return { rain, snowfall, snow, cloud, daylight: day, open };
+    return { rain, snowfall, snow, cloud, daylight: day, open, glare: here === 'outside' ? up : 0 };
   }
 }

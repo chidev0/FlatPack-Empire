@@ -5,6 +5,7 @@ import { same, type Target } from '../app/targets.ts';
 import { anchorOf } from '../app/targets.ts';
 import type { Foley, Sound } from '../audio/sound.ts';
 import type { Intent } from '../commands/types.ts';
+import { type Level, UPPER_Y } from '../sim/layout.ts';
 import type { SimState } from '../sim/types.ts';
 import { FloorBar, TabletBar } from './bars.ts';
 import { type CardView, cardFor, promptFor } from './card.ts';
@@ -76,7 +77,7 @@ export class Hud implements Face {
     this.alarm = new Alarm(this);
     this.tasks = new Tasks(this);
     this.feed = new Feed(this);
-    const go = (x: number, z: number): void => this.show(x, z, null);
+    const go = (x: number, z: number, level: Level): void => this.show(x, z, null, level);
     this.map = new Minimap(game, go);
     this.plan = new Minimap(game, go, false);
 
@@ -149,23 +150,23 @@ export class Hud implements Face {
     this.pages.open(id);
   }
   /** Draw attention to a spot: turn your head on foot, fly there on the tablet. */
-  show(x: number, z: number, target: Target | null): void {
+  show(x: number, z: number, target: Target | null, level: Level = 0): void {
     this.sound.ui('tap');
     const { rig } = this.game;
-    if (rig.mode === 'floor') rig.glanceAt(x, 1.2, z);
+    if (rig.mode === 'floor') rig.glanceAt(x, level * UPPER_Y + 1.2, z);
     else {
-      rig.focus(x, z);
+      rig.focus(x, z, 52, level);
       this.game.select(target);
     }
   }
-  /** From the tablet to standing in front of it. */
+  /** Put the tablet away and follow the line there. */
   visit(t: Target): void {
     const p = anchorOf(t, this.session.state, this.game.world.crowd);
     if (!p) return;
-    const [x, z] = { rack: [p.x + 2.2, middleZ(t)], lane: [p.x - 1.5, 13.6], dock: [p.x - 1.9, 25], zone: [p.x, p.z], desk: [p.x, p.z + 3], staff: [p.x, p.z + 1.8], shopper: [p.x, p.z + 1.8], valve: [p.x + 1.4, p.z + 1.4], spill: [p.x, p.z + 1.8] }[t.kind];
+    const [x, z] = { rack: [middle(t.kind === 'rack' ? t.zone : 'BAY_1').x, middleZ(t)], lane: [p.x - 1.5, 13.6], dock: [p.x - 1.9, -28], zone: [p.x, p.z], desk: [p.x, p.z + 2], staff: [p.x, p.z], shopper: [p.x, p.z], valve: [p.x, p.z + 1.2], spill: [p.x, p.z], switch: [p.x, p.z], lift: [p.x - 1.4, p.z] }[t.kind];
     this.game.select(null);
     this.pages.close();
-    this.game.goTo(x, z, Math.atan2((t.kind === 'rack' ? p.x - 4 : p.x) - x, (t.kind === 'rack' ? z : p.z) - z));
+    this.game.lead(x, z, p.y > UPPER_Y ? 1 : 0, t.kind);
   }
 
   /** Give the mouse back to the eyes, if the eyes had it. */
@@ -175,6 +176,21 @@ export class Hud implements Face {
 
   get busy(): boolean {
     return this.covered || this.forms.open || this.menu.open;
+  }
+
+  /** V: go along with whoever this is, or come back to your own shoes. */
+  eyeOn(): void {
+    const { game } = this;
+    const person = [game.hover, game.selected].find((t) => t?.kind === 'staff' || t?.kind === 'shopper') ?? null;
+    const other = person && game.tail && game.tail.key !== (person.kind === 'staff' ? person.id : `s${person.kind === 'shopper' ? person.id : 0}`);
+    if (game.tail && !other) {
+      if (game.along) game.letGo();
+      else game.rejoin();
+    } else if (!game.follow(person)) {
+      this.toast('Nobody on the road just now', 'eye');
+      return;
+    }
+    this.sound.ui('whoosh');
   }
 
   // ------------------------------------------------------------ keys
@@ -220,6 +236,9 @@ export class Hud implements Face {
         return on(() => session.skipToOpening());
       case 'Space':
         return on(() => session.togglePause());
+      case 'KeyV':
+        this.eyeOn();
+        return true;
       case 'KeyZ':
         return session.undo ? on(() => session.takeBack(), 'undo') : false;
       case 'KeyY':
@@ -240,6 +259,7 @@ export class Hud implements Face {
     else if (this.radial.open) this.radial.cancel();
     else if (this.game.placing) this.game.cancelDesk();
     else if (this.pages.at) this.pages.close();
+    else if (this.game.tail) this.game.letGo();
     else if (this.game.selected) this.game.select(null);
     else return false;
     this.sound.ui('close');

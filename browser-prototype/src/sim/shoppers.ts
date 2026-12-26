@@ -7,7 +7,7 @@
  * One person is one record from the road to the road. Nothing here ever swaps
  * a shopper for another, and nothing takes their things away but the till.
  */
-import { busWaiting, carById, driveIn, driveOff, freeBay, parkNow } from './arrivals.ts';
+import { busWaiting, carById, claims, driveIn, driveOff, freeBay, mindTheCar, parkNow } from './arrivals.ts';
 import { CATALOG, SKUS, type Sku } from './catalog.ts';
 import { cartNeedsWideLane, expectedWait, joinLane, onSold, shopperById, shortestLane, tailOf } from './checkout.ts';
 import { CONFIG } from './config.ts';
@@ -26,7 +26,7 @@ import {
 } from './pois.ts';
 import { isLive, openRestock } from './tasks.ts';
 import { CLOSE_AT, minuteOfDay, OPEN_AT } from './time.ts';
-import type { Companion, Journey, MissReason, Shopper, SimState, Stop, Trolley, Want } from './types.ts';
+import type { Companion, Journey, MissReason, Moment, Shopper, SimState, Stop, Trolley, Want } from './types.ts';
 import { inZone, levelOf, newWalker, placeAt, sendTo, settle, step, walksThrough } from './walk.ts';
 
 /** The rooms, not the aisles: night guests stay where the lamps are. */
@@ -38,6 +38,10 @@ const SECOND_ROUND = ALL_LOOKS.filter((p) => p.id.startsWith('look-second'));
 /** On the premises but not in the store. */
 const OUT: Partial<Record<Shopper['state'], true>> = { riding: true, arriving: true, waiting: true, outside: true, loading: true, cartBack: true, seated: true };
 export const indoors = (s: Shopper): boolean => OUT[s.state] === undefined;
+/** Writes a line in somebody's day. */
+export function jot(state: SimState, s: Shopper, what: Moment['what'], more: Omit<Moment, 'at' | 'what' | 'place'> = {}): void {
+  s.diary.push({ at: state.tick, what, place: s.place, ...more });
+}
 /** Somebody you could actually see: not still in the car. */
 export const afoot = (s: Shopper): boolean => s.state !== 'riding' && s.state !== 'seated';
 /** Carrying a tray and looking for a chair. */
@@ -281,6 +285,7 @@ function enter(
     thought: '',
     helped: false,
     lostAt: 0,
+    diary: [],
   };
   s.thought = openingThought(s);
   state.shoppers.push(s);
@@ -295,6 +300,7 @@ function enter(
       s.car = driveIn(state, s.id, bay).id;
       s.state = 'riding';
       placeAt(s, bayPlace(bay));
+      jot(state, s, 'came');
       return s;
     }
   }
@@ -302,9 +308,11 @@ function enter(
     // They are on it already; `alight` puts them down.
     s.state = 'riding';
     placeAt(s, BUS_QUEUE[s.id % BUS_QUEUE.length]);
+    jot(state, s, 'came');
     return s;
   }
   placeAt(s, ROADS[s.id % ROADS.length]);
+  jot(state, s, 'came');
   setOff(state, s);
   return s;
 }
@@ -315,6 +323,7 @@ export function already(state: SimState, s: Shopper, at: Poi): void {
   if (car) parkNow(car);
   placeAt(s, at);
   s.enteredAt = state.tick;
+  jot(state, s, 'in');
 }
 
 /** Yesterday's sales drive today's returns, amplified by any claim that turned out to be untrue. */
@@ -385,6 +394,7 @@ function send(state: SimState, s: Shopper, to: Poi): boolean {
   if (s.lostAt > 0) return false;
   s.lostAt = state.tick;
   state.day.stranded++;
+  jot(state, s, 'lost');
   react(s, 'Excuse me. How do you get out of here?', -0.05);
   return false;
 }
@@ -501,6 +511,7 @@ function miss(state: SimState, s: Shopper, want: number, reason: MissReason): vo
   const w = s.wants[want];
   if (!w || w.got || w.missed) return;
   w.missed = reason;
+  jot(state, s, 'without', { sku: w.sku, why: reason });
   state.day.lostSales += shelfPrice(state, w.sku);
 }
 
@@ -510,6 +521,7 @@ function abandon(state: SimState, s: Shopper, thought: string): void {
     addStock(state, CATALOG[sku].pickLoc, sku, 1, [s.lots[i] ?? 0, 1]);
     state.day.lostSales += shelfPrice(state, sku);
   });
+  jot(state, s, 'gaveUp', { n: s.cart.length, waited: s.queuedAt ? state.tick - s.queuedAt : 0 });
   s.cart = [];
   s.lots = [];
   s.wants.forEach((w) => {
@@ -555,6 +567,7 @@ function fancies(state: SimState, s: Shopper, want: number): boolean {
   }
   if (s.resolve >= buyChance(state, w.sku)) {
     w.missed = 'price';
+    jot(state, s, 'without', { sku: w.sku, why: 'price' });
     react(s, state.priceMultiplier[w.sku] > 1.02 ? 'That was cheaper last month.' : 'Not today. Maybe after payday.', -0.05);
     return false;
   }
@@ -573,6 +586,7 @@ function decide(state: SimState, s: Shopper, want: number): boolean {
   const taken = takeLots(state, CATALOG[w.sku].pickLoc, w.sku, 1);
   s.cart.push(w.sku);
   s.lots.push(taken.lots[0]);
+  jot(state, s, 'got', { sku: w.sku, n: taken.lots[0] });
   w.got = true;
   return true;
 }
@@ -587,6 +601,9 @@ function arrive(state: SimState, s: Shopper): void {
   s.timer = stop.dwell;
   switch (stop.kind) {
     case 'look':
+      jot(state, s, 'look');
+      s.state = 'looking';
+      break;
     case 'second':
       s.state = 'looking';
       break;
@@ -628,6 +645,7 @@ function fetchTrolley(state: SimState, s: Shopper): boolean {
     state.day.stranded++;
     s.mood = clamp01(s.mood - 0.06);
   }
+  jot(state, s, 'trolley', { n: s.trolley === 'flatbed' ? 2 : s.trolley === 'cart' ? 1 : 0 });
   return true;
 }
 
@@ -685,6 +703,7 @@ function secondRound(state: SimState, s: Shopper, want: number): void {
   state.flow[w.sku].sold++;
   noteSold(state, taken.lots[0], s.name, 0);
   state.day.seconds++;
+  jot(state, s, 'got', { sku: w.sku, n: taken.lots[0], paid: price });
   w.got = true;
   w.missed = null;
   s.bought.push(w.sku);
@@ -700,6 +719,7 @@ function plate(state: SimState, s: Shopper): void {
   const w = s.wants[stop.want];
   if (sellPlate(state, s)) {
     onSold(state, 'BISTRO-PLATE');
+    jot(state, s, 'eat', { sku: 'BISTRO-PLATE', paid: shelfPrice(state, 'BISTRO-PLATE') });
     w.got = true;
     if (s.wants.every((x) => isMeal(x.sku))) state.day.buyers++;
     react(s, POIS[stop.place].level === 1 ? 'Hot plate, window seat. The sofa can wait.' : 'One coin, one bun, no regrets.', 0.06);
@@ -720,6 +740,7 @@ function processReturn(state: SimState, s: Shopper): void {
   const ours = state.comebacks >= 1;
   if (ours) state.comebacks -= 1;
   const resellable = !ours && rnd.chance('shopping', 0.6);
+  jot(state, s, 'returned', { sku, paid: shelfPrice(state, sku) });
   bookRefund(state, sku, shelfPrice(state, sku), resellable);
   state.flow[sku].refunded++;
   if (resellable) addStock(state, CATALOG[sku].pickLoc, sku, 1);
@@ -821,8 +842,10 @@ function atTheKerb(state: SimState, s: Shopper): void {
   s.state = 'seated';
 }
 
-function tickOne(state: SimState, s: Shopper): void {
+function tickOne(state: SimState, s: Shopper, taken: ReturnType<typeof claims>): void {
   settle(s);
+  // Look left, look right, look left again.
+  const cross = (distance: number): boolean => (s.z <= 48 || taken.length === 0 || !mindTheCar(taken, s, distance)) && step(s, distance);
   const pace = s.pace * (s.trolley === 'flatbed' ? 0.9 : 1);
   switch (s.state) {
     case 'riding': {
@@ -836,11 +859,12 @@ function tickOne(state: SimState, s: Shopper): void {
       break;
     }
     case 'arriving':
-      if (!step(s, pace * 1.08)) break;
+      if (!cross(pace * 1.08)) break;
       s.yaw = POIS[s.place].face;
       if (openNow(state, s)) {
         if (s.place === wayIn(s).index) {
           s.enteredAt = state.tick;
+          jot(state, s, 'in');
           goToStop(state, s);
         } else send(state, s, wayIn(s));
       } else if (minuteOfDay(state.tick) < OPEN_AT && s.kind !== 'guest') {
@@ -905,6 +929,7 @@ function tickOne(state: SimState, s: Shopper): void {
       break;
     case 'leaving':
       if (step(s, pace)) {
+        jot(state, s, 'out');
         if (s.kind !== 'guest') {
           state.day.finished++;
           state.day.satisfactionSum += s.mood;
@@ -915,10 +940,10 @@ function tickOne(state: SimState, s: Shopper): void {
       avoidThings(state, s);
       break;
     case 'outside':
-      if (step(s, pace * 1.05)) atTheKerb(state, s);
+      if (cross(pace * 1.05)) atTheKerb(state, s);
       break;
     case 'cartBack':
-      if (step(s, pace)) {
+      if (cross(pace)) {
         dropTrolley(state, s);
         goHome(state, s);
       }
@@ -929,6 +954,7 @@ function tickOne(state: SimState, s: Shopper): void {
       if (car) {
         car.load = [...s.bought];
         car.boot = false;
+        if (s.bought.length > 0) jot(state, s, 'packed', { n: s.bought.length });
       }
       s.bought = [];
       if (s.trolley === 'none') goHome(state, s);
@@ -959,8 +985,9 @@ export function tickShoppers(state: SimState): void {
   if (state.bus.phase === 'stopped') state.bus.aboard = state.shoppers.reduce((n, s) => n + (s.state === 'riding' && !s.car ? 1 : 0), 0);
   tickLunch(state, (id) => shopperById(state, id), (s) => plate(state, s));
   let gone = false;
+  const taken = claims(state);
   for (const s of state.shoppers) {
-    tickOne(state, s);
+    tickOne(state, s, taken);
     if (hasLeft(state, s)) gone = true;
   }
   if (gone) state.shoppers = state.shoppers.filter((s) => !hasLeft(state, s));

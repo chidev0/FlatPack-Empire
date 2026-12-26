@@ -1,12 +1,14 @@
 /** Weather, water, and uninvited drones: everything in the scene that moves without legs. */
-import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, DynamicDrawUsage, GLSL3, InstancedBufferAttribute, InstancedBufferGeometry, type Mesh, OneFactor, OneMinusSrcAlphaFactor, type PerspectiveCamera, ShaderMaterial, Vector3, Vector4 } from 'three';
+import { AddEquation, BufferAttribute, BufferGeometry, CustomBlending, DoubleSide, DynamicDrawUsage, GLSL3, InstancedBufferAttribute, InstancedBufferGeometry, type Mesh, OneFactor, OneMinusSrcAlphaFactor, type PerspectiveCamera, ShaderMaterial, Vector3, Vector4, ZeroFactor } from 'three';
 import { flooding, LEAK, POOL, poolRadius } from '../sim/incidents.ts';
-import { DOORS, ROOF_HEIGHT, STORE } from '../sim/layout.ts';
+import { displayRect } from '../sim/display.ts';
+import { DOORS, inRect, ROOF_HEIGHT, STORE, UPPER_Y } from '../sim/layout.ts';
 import type { SimState } from '../sim/types.ts';
 import { Build, finish } from './build.ts';
 import { PAINT } from './palette.ts';
 import { COMMON, FLAGS, MAX_DYNAMIC } from './glsl.ts';
 import { solid, U, water } from './materials.ts';
+import type { Mood } from './mood.ts';
 import { Pool } from './pool.ts';
 import { LAYER, type Stage } from './stage.ts';
 
@@ -38,7 +40,8 @@ class Spots {
   }
 }
 
-const over = { transparent: true, depthWrite: false, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor } as const;
+/** Colour goes over what is there; the contour numbers underneath are left alone, or every snowflake gets an outline. */
+const over = { transparent: true, depthWrite: false, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneMinusSrcAlphaFactor, blendSrcAlpha: ZeroFactor, blendDstAlpha: OneFactor } as const;
 
 /** A quad drawn `count` times; the shader decides where each copy goes. */
 function streaks(count: number): InstancedBufferGeometry {
@@ -84,23 +87,56 @@ void main() { if (vP.y < uClipY) discard; float a = vA; if (vQ.y < 5.) a *= exp(
 
 // ---------------------------------------------------------------- rain
 
-const RAIN = 2600;
+const RAIN = 3000;
+/** Dry places: the store itself, the porch by the doors, and anywhere the camera has the roof off. */
+const DRY = /* glsl */ `
+bool dry(vec3 p) {
+  if (p.y > ${(ROOF_HEIGHT + 0.2).toFixed(1)}) return false;
+  return (p.x > ${(STORE.x0 - 0.15).toFixed(2)} && p.x < ${(STORE.x1 + 0.15).toFixed(2)} && p.z > ${(STORE.z0 - 0.15).toFixed(2)} && p.z < ${(STORE.z1 + 0.15).toFixed(2)})
+    || (p.x > -39.4 && p.x < -26.4 && p.z < 38.3 && p.z > 33. && p.y < 4.6);
+}`;
 const RAIN_VERTEX = /* glsl */ `
 ${COMMON}
 uniform float uTime, uWet; uniform vec4 uBox; uniform float uThick; uniform vec3 uFocus;
 out float vA; out vec2 vQ;
+${DRY}
 void main() {
   float id = float(gl_InstanceID); vec3 q = vec3(h11(id * 1.31 + .7), h11(id * 2.73 + 5.), h11(id * 4.19 + 9.)); float speed = 9. + 4. * h11(id * 7.7);
   vec3 size = uBox.xyz; vec3 v = vec3(-1.1, -speed, .8); vec3 p = q * size + v * uTime; p = mod(p - uFocus + size * .5, size) - size * .5 + uFocus; p.y = max(p.y, 0.) ; vQ = position.xy;
-  bool inside = p.x > ${(STORE.x0 - 0.3).toFixed(1)} && p.x < ${(STORE.x1 + 0.3).toFixed(1)} && p.z > ${(STORE.z0 - 0.3).toFixed(1)} && p.z < ${(STORE.z1 + 0.3).toFixed(1)} && p.y < ${(ROOF_HEIGHT + 30).toFixed(1)};
-  bool canopy = abs(p.x) < 6.2 && p.z < 37.4 && p.y < 4.;
+  bool inside = dry(p);
   vec3 eye = normalize(cameraPosition - p), dir = normalize(v), side = normalize(cross(dir, eye)); float w = .006, wide = max(w, distance(cameraPosition, p) * uThick); vA = (w / wide) * uBox.w * uWet;
   p += side * position.x * wide - dir * position.y * .46;
-  gl_Position = inside || canopy || h11(id * 9.1) > uWet ? vec4(2., 2., 2., 1.) : projectionMatrix * viewMatrix * vec4(p, 1.);
+  gl_Position = inside || h11(id * 9.1) > uWet ? vec4(2., 2., 2., 1.) : projectionMatrix * viewMatrix * vec4(p, 1.);
 }`;
 const RAIN_FRAGMENT = /* glsl */ `
 uniform vec3 uSkyLow; uniform float uGain; in float vA; in vec2 vQ; layout(location = 0) out vec4 outColor;
 void main() { float a = vA * (1. - abs(vQ.x) * 1.6) * sin(vQ.y * 3.14159); outColor = vec4((uSkyLow * 1.5 + .05) * uGain * a, a); }`;
+
+// ---------------------------------------------------------------- snow
+
+const FLAKES = 7000;
+/** Big wet Port Verran flakes: they rock on the way down and never quite arrive where they were going. */
+const SNOW_VERTEX = /* glsl */ `
+${COMMON}
+uniform float uTime, uFall; uniform vec4 uBox; uniform float uThick; uniform vec3 uFocus;
+out float vA; out vec2 vQ; flat out float vId;
+${DRY}
+void main() {
+  float id = float(gl_InstanceID); vec3 q = vec3(h11(id * 1.17 + .3), h11(id * 2.41 + 4.), h11(id * 3.83 + 8.)); float k = h11(id * 6.1 + 2.), slow = .85 + .6 * k;
+  vec3 size = uBox.xyz, p = q * size + vec3(-.55, -slow, .4) * uTime; p.x += .34 * sin(uTime * (.7 + k) + id); p.z += .3 * cos(uTime * (.9 - .4 * k) + id * 1.7);
+  p = mod(p - uFocus + size * .5, size) - size * .5 + uFocus; vQ = position.xy - vec2(0., .5); vId = id;
+  float w = .017 + .024 * k * k, wide = max(w, distance(cameraPosition, p) * uThick); vA = min(1., (w * w) / (wide * wide) * 1.6) * uBox.w;
+  vec3 eye = normalize(cameraPosition - p), side = normalize(cross(vec3(0., 1., 0.), eye)), up = cross(eye, side); float a = id + uTime * (k - .5) * 2.; vec2 r = mat2(cos(a), sin(a), -sin(a), cos(a)) * vQ;
+  p += (side * r.x + up * r.y) * wide * 2.;
+  gl_Position = p.y < .02 || dry(p) || h11(id * 9.7) > uFall ? vec4(2., 2., 2., 1.) : projectionMatrix * viewMatrix * vec4(p, 1.);
+}`;
+const SNOW_FRAGMENT = /* glsl */ `
+uniform vec3 uSkyLow, uSkyTop; uniform float uGain; in float vA; in vec2 vQ; flat in float vId; layout(location = 0) out vec4 outColor;
+void main() {
+  // Six petals, near enough. Up close somebody cut it out of paper.
+  float r = length(vQ) * 2., a = atan(vQ.y, vQ.x); float edge = .62 + .24 * cos(a * 6.); float k = (1. - smoothstep(edge - .22, edge, r)) * vA; if (k < .004) discard;
+  outColor = vec4((uSkyLow * 1.1 + uSkyTop * .35 + .07) * uGain * k, k);
+}`;
 
 // ---------------------------------------------------------------- drones
 
@@ -133,11 +169,11 @@ void main() {
 }`;
 const BEAM_FRAGMENT = /* glsl */ `
 ${COMMON}
-#define SILL ${(STORE.z1 - 0.12).toFixed(2)}
+#define SILL ${(STORE.z0 + 0.12).toFixed(2)}
 uniform float uTime, uGain, uClipY; uniform vec3 uBeam; uniform vec3 uDoors[3]; in vec3 vP, vN; in float vT, vK; flat in vec3 vTip; layout(location = 0) out vec4 outColor;
 // Light from the yard only comes in where a door is up: x, half width, height.
-float through(vec3 p) { if (p.z > SILL || vTip.z < SILL) return 1.; vec2 h = mix(vTip.xy, p.xy, (vTip.z - SILL) / (vTip.z - p.z)); float k = 0.; for (int i = 0; i < 3; i++) if (uDoors[i].z > 0.) k = max(k, smoothstep(.35, -.45, max(abs(h.x - uDoors[i].x) - uDoors[i].y, h.y - uDoors[i].z))); return k; }
-void main() { if (vP.y < uClipY || vK < .5) discard; float k = through(vP); if (k <= 0.) discard; k *= mix(.26, 1., smoothstep(SILL - .4, SILL + 2.4, vP.z)); vec3 V = normalize(cameraPosition - vP); float f = pow(abs(dot(normalize(vN), V)), 1.7); float dust = .55 + .75 * fbm(vP.xz * 1.6 + vec2(vP.y * 1.9 - uTime * .7, uTime * .22));
+float through(vec3 p) { if (p.z < SILL || vTip.z > SILL) return 1.; vec2 h = mix(vTip.xy, p.xy, (vTip.z - SILL) / (vTip.z - p.z)); float k = 0.; for (int i = 0; i < 3; i++) if (uDoors[i].z > 0.) k = max(k, smoothstep(.35, -.45, max(abs(h.x - uDoors[i].x) - uDoors[i].y, h.y - uDoors[i].z))); return k; }
+void main() { if (vP.y < uClipY || vK < .5) discard; float k = through(vP); if (k <= 0.) discard; k *= mix(.26, 1., 1. - smoothstep(SILL - 2.4, SILL + .4, vP.z)); vec3 V = normalize(cameraPosition - vP); float f = pow(abs(dot(normalize(vN), V)), 1.7); float dust = .55 + .75 * fbm(vP.xz * 1.6 + vec2(vP.y * 1.9 - uTime * .7, uTime * .22));
   float a = f * dust * (1. - smoothstep(.55, 1., vT)) * (.25 + .75 * exp(-vT * 2.2)); outColor = vec4(uBeam * a * k * uGain, 0.); }`;
 
 function coneGeometry(copies: number): { g: InstancedBufferGeometry; tip: InstancedBufferAttribute; aim: InstancedBufferAttribute } {
@@ -167,17 +203,21 @@ interface Drone {
 
 // ---------------------------------------------------------------- bay furniture that comes out when things go wrong
 
+const PUMP = { x: 4.2, z: -13.6 } as const;
+const HOSE = [[4.5, -13.5], [5, -14.2], [5.3, -16], [5, -18.4], [3.4, -21.6], [2.6, -25], [3.2, -28.6], [6.4, -30.9], [10, -31.6], [12.9, -32.6], [13, -36.5]] as const;
+
 function pumpShape(): Build {
   const b = new Build();
   b.use(PAINT.amber).cushion(0, 0.12, 0, 0.62, 0.42, 0.4, 0.06, 0.01, 4).use(PAINT.graphite).box(0, 0.05, 0, 0.68, 0.07, 0.46, 0.01).cyl(0.16, 0.5, 0, 0.09, 0.12, 14).box(-0.16, 0.53, 0, 0.2, 0.03, 0.18, 0.01);
   for (const s of [-1, 1]) b.rod([s * 0.3, 0.09, 0.26], [s * 0.36, 0.09, 0.26], 0.09, 0.09, 12, true).bar([s * 0.33, 0.1, -0.24], [s * 0.33, 0.92, -0.34], 0.025);
   b.rod([-0.33, 0.92, -0.34], [0.33, 0.92, -0.34], 0.015, 0.015, 8).use(finish(0x4fdc8a, 'plain', 0.3, { glow: 4 })).cyl(0.2, 0.545, 0.14, 0.018, 0.02, 8);
-  // Lay-flat hose, across the floor and out under Door 1.
+  // Lay-flat hose: out through the strip curtain, round the empty pallets and under Door 1.
   b.use(finish(0x2f6f9c, 'plain', 0.5));
-  const path: [number, number, number][] = [[0.3, 0.2, 0.1], [0.75, 0.035, 0.3], [1.0, 0.03, 1.6], [0.5, 0.03, 4.2], [0.9, 0.03, 7.5], [1.9, 0.03, 10.5], [2.1, 0.03, 13.5], [1.95, 0.03, 19.5]];
-  for (let i = 0; i < 48; i++) {
+  const path = HOSE.map(([x, z], i): [number, number, number] => [x - PUMP.x, i === 0 ? 0.2 : 0.034, z - PUMP.z]);
+  const joints = 72;
+  for (let i = 0; i < joints; i++) {
     const at = (t: number): [number, number, number] => {
-      const q = (t / 48) * (path.length - 1);
+      const q = (t / joints) * (path.length - 1);
       const k = Math.min(path.length - 2, Math.floor(q));
       const [a, c, d, e] = [path[Math.max(0, k - 1)], path[k], path[k + 1], path[Math.min(path.length - 1, k + 2)]];
       const f = q - k;
@@ -214,11 +254,14 @@ function lanternShape(): Build {
 const postShape = (): Build => new Build().use(PAINT.graphite).cyl(0, 0, 0, 0.17, 0.035, 20, 0.15).use(PAINT.steel).cyl(0, 0.035, 0, 0.024, 0.93, 12).use(PAINT.amber).cyl(0, 0.965, 0, 0.034, 0.045, 12);
 const beltShape = (): Build => new Build().flag(FLAGS.TINT).use(finish(0xffffff, 'fabric', 0.7)).box(0, 0.86, 0, 1, 0.055, 0.008, 0.001);
 
-/** Where the bay is roped off: across Dock Street, north and south of the racks. */
-const BARRIERS = [
-  { z: 1.6, xs: [-36.1, -34.2, -32.2, -30.4] },
-  { z: 18.5, xs: [-36.1, -34.2, -32.2, -30.4] },
-] as const;
+/** Where the bay is roped off: along the crossing, and up the side the aisles are on. The crew work inside the rope. */
+const ROPES: readonly (readonly (readonly [number, number])[])[] = [
+  [[-3.4, -4.95], [-1.7, -4.85], [0.1, -4.8], [1.9, -4.75], [3.5, -4.85], [4.9, -5.4]],
+  [[4.9, -5.4], [4.95, -7.4]],
+  [[7.9, -8.2], [7.9, -10.4], [7.9, -12.6], [7.9, -14.8], [7.9, -16.6]],
+];
+/** Where the warning light stands. */
+const BEACON = { x: 4.1, z: -8.6 } as const;
 
 const puddleGrid = (): BufferGeometry => {
   const n = 12;
@@ -254,6 +297,8 @@ export class Effects {
   private readonly flow = { value: 0 };
   private readonly beaconLight = { value: new Vector3() };
   private readonly rain: Mesh;
+  private readonly snow: Mesh;
+  private readonly fall = { value: 0 };
   private readonly box = { value: new Vector4(30, 14, 30, 0.42) };
   private readonly thick = { value: 0.0011 };
   private readonly focus = { value: new Vector3() };
@@ -290,6 +335,8 @@ export class Effects {
     this.leak.renderOrder = 7;
     this.rain = stage.add(streaks(RAIN), new ShaderMaterial({ glslVersion: GLSL3, vertexShader: RAIN_VERTEX, fragmentShader: RAIN_FRAGMENT, uniforms: { ...U, uBox: this.box, uThick: this.thick, uFocus: this.focus }, side: DoubleSide, ...over }), LAYER.MIRRORED);
     this.rain.renderOrder = 8;
+    this.snow = stage.add(streaks(FLAKES), new ShaderMaterial({ glslVersion: GLSL3, vertexShader: SNOW_VERTEX, fragmentShader: SNOW_FRAGMENT, uniforms: { ...U, uFall: this.fall, uBox: this.box, uThick: this.thick, uFocus: this.focus }, side: DoubleSide, ...over }), LAYER.MIRRORED);
+    this.snow.renderOrder = 8;
 
     const paint = solid({ instanced: true, soft });
     const pool = (b: Build, n: number, ...layers: number[]): Pool => {
@@ -301,21 +348,21 @@ export class Effects {
     this.rotors = pool(rotorShape(), 24, LAYER.MIRRORED);
     this.signs = pool(wetSignShape(), 14, LAYER.MIRRORED, LAYER.MOVING_INSTANCED);
     this.beacons = pool(beaconShape(), 3, LAYER.MIRRORED, LAYER.MOVING_INSTANCED);
-    this.posts = pool(postShape(), 12, LAYER.MIRRORED, LAYER.MOVING_INSTANCED);
-    this.belts = pool(beltShape(), 12, LAYER.MIRRORED, LAYER.MOVING_INSTANCED);
+    this.posts = pool(postShape(), 24, LAYER.MIRRORED, LAYER.MOVING_INSTANCED);
+    this.belts = pool(beltShape(), 24, LAYER.MIRRORED, LAYER.MOVING_INSTANCED);
     this.lanterns = pool(lanternShape(), 24, LAYER.MIRRORED);
     this.beams = coneGeometry(4);
     this.beamMesh = stage.add(this.beams.g, new ShaderMaterial({ glslVersion: GLSL3, vertexShader: BEAM_VERTEX, fragmentShader: BEAM_FRAGMENT, uniforms: { ...U, uBeam: { value: new Vector3(1.5, 0.09, 0.14) }, uDoors: { value: this.doors } }, side: DoubleSide, ...over }), LAYER.MIRRORED);
     this.beamMesh.renderOrder = 9;
     this.pump = stage.add(pumpShape().geometry(), solid({ soft }), LAYER.MIRRORED, LAYER.MOVING);
-    this.pump.position.set(-33.4, 0, 12.2);
+    this.pump.position.set(PUMP.x, 0, PUMP.z);
     this.pump.visible = false;
   }
 
-  update(s: SimState, dt: number, time: number, rain: number, iso: number, camera: PerspectiveCamera): void {
+  update(s: SimState, dt: number, time: number, mood: Mood, iso: number, camera: PerspectiveCamera): void {
     this.spots.begin();
     this.waterWorks(s, dt, time);
-    this.weather(rain, iso, camera);
+    this.weather(mood, iso, camera);
     this.fly(s, dt, time);
     this.glow(time, camera);
     this.spots.end();
@@ -377,7 +424,7 @@ export class Effects {
       const r = radius;
       for (const [a, k] of [[0.35, 1.0], [2.5, 0.98], [-1.7, 0.9]] as const) this.signs.put(POOL.x + sin(a) * (r + 0.4) * k, 0, POOL.z + cos(a) * (r + 0.4) * k, a + 0.3);
       // A warning light that sweeps the racks, the ceiling and everyone's patience.
-      const [bx, bz] = [-30.5, 9.7];
+      const { x: bx, z: bz } = BEACON;
       this.beacons.put(bx, 0, bz, 0);
       const turn = time * 3.1;
       const strength = f && f.isolated ? 7 : 15;
@@ -395,11 +442,15 @@ export class Effects {
     this.belts.clear();
     if (this.barrier > 0.02) {
       const y = (1 - this.barrier) * -1.05;
-      for (const line of BARRIERS) {
-        for (const x of line.xs) this.posts.put(x, y, line.z, 0);
-        for (let i = 0; i + 1 < line.xs.length; i++) {
-          const w = line.xs[i + 1] - line.xs[i];
-          this.belts.put(line.xs[i] + w / 2, y, line.z, 0, w, 1, 1, 0, 0.92, 0.38, 0.03);
+      // The rope stops at the feature desk, because the desk got there first.
+      const desk = displayRect(s.display);
+      const free = ([x, z]: readonly [number, number]): boolean => !inRect(desk, x, z, 0.22);
+      for (const rope of ROPES) {
+        for (const p of rope) if (free(p)) this.posts.put(p[0], y, p[1], 0);
+        for (let i = 0; i + 1 < rope.length; i++) {
+          const [a, b] = [rope[i], rope[i + 1]];
+          if (!free(a) || !free(b)) continue;
+          this.belts.put((a[0] + b[0]) / 2, y, (a[1] + b[1]) / 2, Math.atan2(a[1] - b[1], b[0] - a[0]), Math.hypot(b[0] - a[0], b[1] - a[1]), 1, 1, 0, 0.92, 0.38, 0.03);
         }
       }
     }
@@ -407,20 +458,25 @@ export class Effects {
     this.belts.flush();
   }
 
-  private weather(rain: number, iso: number, camera: PerspectiveCamera): void {
+  private weather({ rain, snowfall }: Mood, iso: number, camera: PerspectiveCamera): void {
     this.rain.visible = rain > 0.02;
+    this.snow.visible = snowfall > 0.02;
+    this.fall.value = snowfall;
     if (iso > 0.5) {
-      this.box.value.set(150, 34, 110, 0.3);
+      this.box.value.set(170, 34, 130, 0.42);
       this.thick.value = 0.00042;
-      this.focus.value.set(this.stage.focus.x, 17, this.stage.focus.z + 22);
-    } else {
-      // Indoors, rain is something you see through a doorway, so centre it on the nearest outside air.
-      const { x, y, z } = camera.position;
-      const far = z < STORE.z1 - 14;
-      this.box.value.set(far ? 46 : 26, 12, far ? 30 : 26, 0.5);
-      this.thick.value = 0.0011;
-      this.focus.value.set(x, Math.max(6, y + 3), Math.max(z, STORE.z1 + (far ? 15 : 13)));
+      this.focus.value.set(this.stage.focus.x, 17, this.stage.focus.z + 14);
+      return;
     }
+    // Indoors, weather is something you see through a window, so centre it on the nearest outside air.
+    const { x, y, z } = camera.position;
+    const out = z > STORE.z1 || z < STORE.z0;
+    const far = Math.min(Math.abs(z - STORE.z1), Math.abs(z - STORE.z0)) > 14 && !out;
+    this.box.value.set(far ? 52 : 30, 13, far ? 32 : 30, 0.55);
+    this.thick.value = 0.0011;
+    const north = z < -8;
+    const reach = far ? 16 : 15;
+    this.focus.value.set(x, Math.max(6, (y > UPPER_Y ? y : y + 3) + 0.5), out ? z : north ? STORE.z0 - reach : STORE.z1 + reach);
   }
 
   private fly(s: SimState, dt: number, time: number): void {
@@ -433,7 +489,7 @@ export class Effects {
     });
     while (this.drones.length < want) {
       const k = this.drones.length;
-      this.drones.push({ p: new Vector3(4 + k * 5, 17 + k * 2, 88), v: new Vector3(), yaw: Math.PI, aim: new Vector3(-30, 0, 40), here: 0 });
+      this.drones.push({ p: new Vector3(4 + k * 5, 17 + k * 2, -88), v: new Vector3(), yaw: 0, aim: new Vector3(14, 0, -40), here: 0 });
     }
     this.bodies.clear();
     this.rotors.clear();
@@ -447,8 +503,8 @@ export class Effects {
       // Mostly outside in the rain; now and then one dips down for a look through the door.
       const dip = Math.max(0, sin(slow * 0.9 + k)) ** 3;
       const goal = on
-        ? new Vector3(door + (k === 1 ? 3.4 : -0.2) + 2.3 * sin(slow), 3.9 + 0.5 * sin(slow * 1.7) + (k % 2) * 0.9 - dip * 1.05, 37.6 + (k % 2) * 2 + 1.1 * cos(slow * 0.8) - dip * 2.9)
-        : new Vector3(8 + k * 6, 22, 104);
+        ? new Vector3(door + (k === 1 ? 3.4 : -0.2) + 2.3 * sin(slow), 3.9 + 0.5 * sin(slow * 1.7) + (k % 2) * 0.9 - dip * 1.05, -37.6 - (k % 2) * 2 - 1.1 * cos(slow * 0.8) + dip * 2.9)
+        : new Vector3(8 + k * 6, 22, -104);
       const pull = goal.clone().sub(q.p);
       const far = pull.length();
       pull.multiplyScalar(Math.min(1, 9 / Math.max(far, 0.01)) * 1.5);
@@ -460,10 +516,10 @@ export class Effects {
         continue;
       }
       q.here += ((on && far < 9 ? 1 : 0) - q.here) * damp(1.2, dt);
-      const look = new Vector3(door + 3.1 * sin(time * 0.52 + k * 3), 0.02, 31.2 - dip * 3.4 + 2.7 * sin(time * 0.37 + k * 1.9) + (k % 2) * 4);
-      if (look.z < STORE.z1) {
+      const look = new Vector3(door + 3.1 * sin(time * 0.52 + k * 3), 0.02, -31.2 + dip * 3.4 + 2.7 * sin(time * 0.37 + k * 1.9) - (k % 2) * 4);
+      if (look.z > STORE.z0) {
         // To see inside it has to look through the door.
-        const t = Math.max(0.05, (q.p.z - STORE.z1) / Math.max(0.1, q.p.z - look.z));
+        const t = Math.max(0.05, (STORE.z0 - q.p.z) / Math.max(0.1, look.z - q.p.z));
         const through = Math.min(door + 0.8, Math.max(door - 0.8, q.p.x + (look.x - q.p.x) * t));
         look.x = q.p.x + (through - q.p.x) / t;
       }

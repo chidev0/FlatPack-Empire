@@ -84,11 +84,13 @@ export interface Lamp {
   room: Rect;
   shape: LampShape;
   tint?: number;
-  /** Where the flex or the arm comes from, when that is not straight up. */
-  ceiling?: number;
+  /** Of the paper ones: some are small moons, some are not. */
+  size?: number;
+  /** A table top just below the flame: next to nothing gets under it. Absolute height. */
+  under?: number;
 }
 
-const WARM = 0xffd7a3;
+const WARM = 0xffdcb0;
 const SOFT = 0xffe2bd;
 const NEUTRAL = 0xfff0dc;
 const AMBER = 0xffb347;
@@ -126,11 +128,20 @@ interface Extra {
   tint?: number;
   cone?: number;
   feed?: Feed;
+  under?: number;
+  size?: number;
 }
 /** `y` is above that storey's own floor. */
 function hang(level: Level, x: number, z: number, y: number, power: number, o: Extra = {}): void {
   const range = o.range ?? 4.6;
-  out.push({ x, y: floorOf(level) + y, z, level, feed: o.feed ?? feedAt(x, z, level), color: o.color ?? WARM, power, range, room: roomAround(level, x, z, range), shape: o.shape ?? 'dome', tint: o.tint ?? 0xf3ece0 });
+  // The model home is seven metres by four with the ceiling down. What suits a department would cook it.
+  const small = zoneAt(x, z, level) === 'HOME_28' ? 0.42 : 1;
+  out.push({ x, y: floorOf(level) + y, z, level, feed: o.feed ?? feedAt(x, z, level), color: o.color ?? WARM, power: power * small, range, under: o.under === undefined ? undefined : floorOf(level) + o.under, room: roomAround(level, x, z, range), shape: o.shape ?? 'dome', tint: o.tint ?? 0xf3ece0, size: o.size });
+}
+/** In a stairwell a lamp belongs to both storeys. `y` is from the ground. */
+function between(x: number, z: number, y: number, power: number, o: Extra): void {
+  hang(1, x, z, y - UPPER_Y, power, o);
+  hang(0, x, z, y, power, { ...o, shape: 'none' });
 }
 function spot(level: Level, x: number, z: number, y: number, aim: readonly [number, number, number], power: number, o: Extra = {}): void {
   const range = o.range ?? 7;
@@ -222,10 +233,10 @@ for (const it of FURNITURE) {
       break;
     }
     case 'lampIsland':
-      for (const side of [-1.1, 0, 1.1]) hang(level, ...front(it, 0, side), 1.95, 1.15, { shape: 'none', range: 2.9 });
+      for (const side of [-1.1, 0, 1.1]) hang(level, ...front(it, 0, side), 1.95, 1.15, { shape: 'none', range: 2.9, under: 0.7 });
       break;
     case 'candleTable':
-      hang(level, x, z, 1.05, 0.85, { shape: 'none', color: AMBER, range: 2.4 });
+      hang(level, x, z, 1.05, 0.7, { shape: 'none', color: AMBER, range: 2.4, under: 0.76 });
       break;
     case 'gondola':
     case 'cupWall':
@@ -253,6 +264,13 @@ for (const it of FURNITURE) {
   }
 }
 
+// Four dark domes along the landing, so the last look back at the rooms is a warm one.
+for (const z of [1.2, 4.9, 8.6, 12.3]) hang(1, -8.4, z, 2.75, 2.7, { tint: 0x293136, range: 5.2 });
+// Paper moons over both escalators, each a little higher than the one before. You ride up through them.
+for (const [z, y, size] of [[25.2, 3.95, 1.25], [23.3, 5.1, 0.95], [21.4, 5.95, 1.5], [19.6, 7.05, 1.1], [18, 7.5, 0.85]]) between(-35.62, z, y, 2.1 + size, { shape: 'paper', tint: 0xfff3df, range: 5.4, size, feed: 'lobby' });
+for (const [x, y, size] of [[-20.9, 3.7, 0.9], [-19.2, 4.75, 1.35], [-17.4, 5.65, 1], [-15.7, 6.75, 1.5], [-14.1, 7.4, 0.9]]) between(x, 12.05, y, 2.1 + size, { shape: 'paper', tint: 0xfff3df, range: 5.4, size, feed: 'market' });
+// Nobody should have to feel about for a trolley.
+for (const x of [-28.6, -26.5, -24.4]) hang(0, x, 14.9, 3.05, 2.5, { shape: 'dome', tint: 0x3c6656, range: 4.8 });
 // One small lamp over each belt, dark when the lane is shut.
 for (let lane = 1; lane <= LANE_COUNT; lane++) hang(0, laneX(lane) + LANE.counterDx, LANE.payZ, 2.7, 1.9, { shape: 'pendant', tint: 0x293136, color: SOFT, range: 4, feed: 'tills' });
 // Work lights: over the docks, over the staging boxes, over the water.

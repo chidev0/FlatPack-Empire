@@ -1,5 +1,7 @@
 # Wave 2: working checkpoint
 
+> **Background only.** Start with `HANDOFF_WAVE2.md`.
+
 Continuation notes for whoever picks this up next, including me after a usage limit.
 The assignment is `handoff.local/Wave-2/START_WAVE_2.md`; it wins over the longer brief beside it.
 Write only inside `browser-prototype/` and append to `handoff.local/FROM_CLAUDE.md`. No commits.

@@ -2,7 +2,8 @@
 import type { Game } from '../app/game.ts';
 import type { Caption } from '../app/session.ts';
 import { LEAK, POOL, poolRadius } from '../sim/incidents.ts';
-import { DECKS, DOORS, inRect, LANE, laneX } from '../sim/layout.ts';
+import { DECKS } from '../sim/furniture.ts';
+import { DOORS, inRect, LANE, laneX } from '../sim/layout.ts';
 import { shoppersInside } from '../sim/shoppers.ts';
 import { minuteOfDay } from '../sim/time.ts';
 import type { SimState } from '../sim/types.ts';
@@ -162,7 +163,7 @@ export class Sound {
     const inside = shoppersInside(s);
     const m = minuteOfDay(s.tick);
     const lights = m > 200 && m < 1090;
-    const { rain } = game;
+    const { rain } = game.mood;
     const door = Math.max(0, 1 - Math.hypot(rig.x, rig.z - 31) / 14, ...DOORS.dock.map((d, i) => (s.docksOpen[(i + 1) as 1 | 2 | 3] ? 1 - Math.hypot(rig.x - d.x, rig.z - 31) / 12 : 0)), rig.z > 32.5 ? 1 : 0);
     set(mixer.bed.air.gain.gain, lights ? 0.07 : 0.045);
     set(mixer.bed.murmur.gain.gain, Math.min(1, inside / 130) ** 0.8 * 0.09);
@@ -213,8 +214,8 @@ export class Sound {
     if (rig.steps === this.steps) return;
     this.steps = rig.steps;
     const foot = rig.steps % 2 ? 1 : 0.86;
-    const wet = s.flood && !s.flood.resolvedAt && Math.hypot(rig.x - POOL.x, rig.z - POOL.z) < poolRadius(s.flood.level);
-    const wood = DECKS.some((d) => inRect(d, rig.x, rig.z));
+    const wet = rig.level === 0 && s.flood && !s.flood.resolvedAt && Math.hypot(rig.x - POOL.x, rig.z - POOL.z) < poolRadius(s.flood.level);
+    const wood = DECKS.some((d) => d.level === rig.level && inRect(d, rig.x, rig.z));
     const loud = Math.min(1, 0.5 + rig.speed * 0.12);
     if (wet) {
       mixer.puff(mixer.near, { f: 900, to: 2600, q: 0.6, a: 0.3 * loud, attack: 0.012, decay: 0.13 });
@@ -246,12 +247,12 @@ export class Sound {
       if (was === t.status) continue;
       this.trucks.set(t.id, t.status);
       if (was === undefined || (t.status !== 'DOCKED' && t.status !== 'DEPARTED')) continue;
-      const to = mixer.there(DOORS.dock[t.dock - 1].x, 2, 36, 6, 0.5);
+      const to = mixer.there(DOORS.dock[t.dock - 1].x, 2, -36, 6, 0.5);
       if (t.status === 'DOCKED') for (let i = 0; i < 4; i++) mixer.tone(to, { type: 'square', f: 1010, a: 0.05, attack: 0.02, decay: 0.32, at: i * 0.72 });
     }
     if (left < this.pallets) {
       const truck = s.trucks.find((t) => t.status === 'DOCKED' || t.status === 'EMPTY');
-      const to = mixer.there(DOORS.dock[(truck?.dock ?? 2) - 1].x, 0.5, 30, 3.4, 0.7);
+      const to = mixer.there(DOORS.dock[(truck?.dock ?? 2) - 1].x, 0.5, -31, 3.4, 0.7);
       mixer.tone(to, { f: 92, to: 48, a: 0.5, decay: 0.2 });
       mixer.puff(to, { f: 520, a: 0.16, decay: 0.07 });
     }

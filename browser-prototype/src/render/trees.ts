@@ -43,10 +43,21 @@ export function spruceShape(seed: number): Build {
   return b.hold();
 }
 
+/** A dark nick in the bark: a strip that follows the trunk round. */
+function nick(b: Build, cx: number, cz: number, y: number, r: number, a: number, half: number, tall: number): void {
+  const n = 4;
+  for (let i = 0; i < n; i++) {
+    const [p, q] = [a - half + (2 * half * i) / n, a - half + (2 * half * (i + 1)) / n];
+    // Thick in the middle and drawn out at the ends, like a pen that was pressed.
+    const [h0, h1] = [tall * (0.16 + 0.84 * Math.sin((Math.PI * i) / n)), tall * (0.16 + 0.84 * Math.sin((Math.PI * (i + 1)) / n))];
+    b.quad([cx + Math.sin(p) * r, y - h0, cz + Math.cos(p) * r], [cx + Math.sin(q) * r, y - h1, cz + Math.cos(q) * r], [cx + Math.sin(q) * r, y + h1, cz + Math.cos(q) * r], [cx + Math.sin(p) * r, y + h0, cz + Math.cos(p) * r]);
+  }
+}
+
 /** One metre tall: a pale trunk with dark nicks and a crown that is only lines until May. */
 export function birchShape(seed: number): Build {
   const r = rnd(seed);
-  const b = new Build().use(BARK);
+  const b = new Build().use(BARK).hold(3);
   const bend = (y: number): readonly [number, number] => [0.03 * Math.sin(y * 3.1 + seed), 0.024 * Math.sin(y * 4.3 + seed * 2)];
   for (let i = 0; i < 6; i++) {
     const [y0, y1] = [i / 6.4, (i + 1) / 6.4];
@@ -57,8 +68,9 @@ export function birchShape(seed: number): Build {
   for (let i = 0; i < 9; i++) {
     const [y, a] = [0.05 + 0.5 * r(), r() * 6.28];
     const [cx, cz] = bend(y);
-    b.box(cx + Math.sin(a) * 0.0125, y, cz + Math.cos(a) * 0.0125, 0.011, 0.004, 0.011, 0.001);
+    nick(b, cx, cz, y, 0.0174 * (1 - y * 0.85) + 0.0004, a, 0.35 + 0.5 * r(), 0.0018 + 0.0016 * r());
   }
+  b.hold();
   for (let i = 0; i < 15; i++) {
     const t = i / 14;
     const y = 0.34 + 0.56 * t;
@@ -91,7 +103,7 @@ export function indoorBirch(b: Build, x: number, z: number, h: number, seed: num
   const r = rnd(seed);
   const bend = (y: number): readonly [number, number] => [0.1 * Math.sin(y * 0.9 + seed), 0.08 * Math.sin(y * 1.2 + seed * 2)];
   const [bx, bz] = bend(0);
-  b.at(x - bx, 0, z - bz).cut(99).flag(0).use(BARK);
+  b.at(x - bx, 0, z - bz).cut(99).flag(0).use(BARK).hold(3);
   const steps = 9;
   for (let i = 0; i < steps; i++) {
     const [y0, y1] = [(i / steps) * h * 0.95, ((i + 1) / steps) * h * 0.95];
@@ -99,12 +111,12 @@ export function indoorBirch(b: Build, x: number, z: number, h: number, seed: num
     b.rod([ax, y0, az], [cx, y1, cz], 0.088 * (1 - (i / steps) * 0.8), 0.088 * (1 - ((i + 1) / steps) * 0.8), 12);
   }
   b.use(NOTCH);
-  for (let i = 0; i < 26; i++) {
-    const [y, a] = [h * (0.12 + 0.5 * r()), r() * 6.28];
+  for (let i = 0; i < 62; i++) {
+    const [y, a] = [h * (0.12 + 0.62 * r()), r() * 6.28];
     const [cx, cz] = bend(y);
-    const q = 0.088 * (1 - (y / h) * 0.84) - 0.012;
-    b.box(cx + Math.sin(a) * q, y, cz + Math.cos(a) * q, 0.03 + r() * 0.03, 0.006 + r() * 0.008, 0.03 + r() * 0.03, 0.003);
+    nick(b, cx, cz, y, 0.0885 * (1 - (y / h) * 0.84) + 0.0015, a, 0.2 + 0.75 * r() ** 2, 0.0035 + r() ** 2 * 0.012);
   }
+  b.hold();
   const tips: (readonly [number, number, number])[] = [];
   const spray = (cx: number, cy: number, cz: number, n: number, wide: number): void => {
     tips.push([cx, cy, cz]);

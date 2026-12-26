@@ -82,7 +82,7 @@ const WALLPAINT: Record<WallSegment['finish'], Finish> = {
 };
 /** Tarred pine for the part people love, pale tin for the part that does the work. */
 const TAR = finish(0x33363a, 'planks', 0.82);
-const TIN = finish(0xc9c7bb, 'ribbed', 0.72);
+const TIN = finish(0xb3b4aa, 'ribbed', 0.72);
 const PLINTH = finish(0x9a988f, 'concrete', 0.9);
 const POCHE = finish(0x262b33, 'plain', 0.9);
 const TRUSS = finish(0xbfc3bf, 'metal', 0.7);
@@ -150,15 +150,14 @@ function wall(p: Parts, w: WallSegment): void {
   const [a, b] = along ? [w.x0, w.x1] : [w.z0, w.z1];
   const fam = family(w.id);
   const top = w.y0 + w.h;
-  let at = a;
-  for (const o of OPENINGS.filter((q) => q.wall === fam && q.b > a && q.a < b).sort((p1, p2) => p1.a - p2.a)) {
-    panel(p, w, at, o.a, w.y0, top);
-    panel(p, w, o.a, o.b, w.y0, o.y0);
-    panel(p, w, o.a, o.b, o.y1, top);
+  // The wall flat on the bench: along it is x, up it is z. Windows may sit above one another.
+  let solid: Rect[] = [{ x0: a, x1: b, z0: w.y0, z1: top }];
+  for (const o of OPENINGS) {
+    if (o.wall !== fam || o.b <= a || o.a >= b) continue;
+    solid = solid.flatMap((q) => minus(q, { x0: o.a, x1: o.b, z0: o.y0, z1: o.y1 }));
     pane(p, w, o);
-    at = o.b;
   }
-  panel(p, w, at, b, w.y0, top);
+  for (const q of solid) panel(p, w, q.x0, q.x1, q.z0, q.z1);
   if (w.exterior) return;
   // Trim: a capping where a partition stops short of the ceiling, a skirting where it meets the floor.
   const b1 = w.level ? p.upper : p.ground;
@@ -182,6 +181,7 @@ function panel(p: Parts, w: WallSegment, a0: number, a1: number, y0: number, y1:
   if (y1 > cut) leaf(high.home().cut(cut), w, x0, z0, x1, z1, Math.max(y0, cut), y1);
 }
 
+/** Square-edged on purpose: pieces of one wall have to meet without a joint to draw a line along. */
 function leaf(b: Build, w: WallSegment, x0: number, z0: number, x1: number, z1: number, y0: number, y1: number): void {
   const inner = WALLPAINT[w.finish];
   const fam = family(w.id);
@@ -191,9 +191,9 @@ function leaf(b: Build, w: WallSegment, x0: number, z0: number, x1: number, z1: 
     const dado = w.finish === 'block' ? 1.35 : 0;
     const f = w.finish === 'birch' ? b.grain('up') : b;
     if (dado > y0 && w.level === 0) {
-      f.use(WALLPAINT.sage).slab(x0, y0, z0, x1, Math.min(y1, dado), z1, 0.004);
-      if (y1 > dado) f.use(inner).slab(x0, dado, z0, x1, y1, z1, 0.004);
-    } else f.use(inner).slab(x0, y0, z0, x1, y1, z1, 0.005);
+      f.use(WALLPAINT.sage).slab(x0, y0, z0, x1, Math.min(y1, dado), z1, 0);
+      if (y1 > dado) f.use(inner).slab(x0, dado, z0, x1, y1, z1, 0);
+    } else f.use(inner).slab(x0, y0, z0, x1, y1, z1, 0);
     b.grain().hold();
     return;
   }
@@ -205,8 +205,8 @@ function leaf(b: Build, w: WallSegment, x0: number, z0: number, x1: number, z1: 
     if (yb - ya < 0.004) return;
     const low = out === side < 0;
     b.grain(f === TAR ? 'up' : 'flat').use(f);
-    if (along) b.slab(x0, ya, low ? z0 : m, x1, yb, low ? m : z1, 0.004);
-    else b.slab(low ? x0 : m, ya, z0, low ? m : x1, yb, z1, 0.004);
+    if (along) b.slab(x0, ya, low ? z0 : m, x1, yb, low ? m : z1, 0);
+    else b.slab(low ? x0 : m, ya, z0, low ? m : x1, yb, z1, 0);
   };
   const base = w.level === 0 && y0 < 0.1 ? 0.55 : y0;
   if (base > y0) skin(true, PLINTH, y0, Math.min(base, y1));
@@ -327,8 +327,13 @@ function heads(p: Parts): void {
 function lintel(p: Parts, w: WallSegment, width: number, y0: number, y1: number, thick: number): void {
   // Same skins as the wall it belongs to. `leaf` works out the direction from the shape, so hand it a long one.
   const b = (w.level ? p.upperHigh : p.high).home().cut(w.y0 + w.isoHeight);
-  if (width > thick * 1.2) leaf(b, w, w.x0, w.z0, w.x1, w.z1, y0, y1);
-  else b.use(WALLPAINT[w.finish]).slab(w.x0, y0, w.z0, w.x1, y1, w.z1, 0.004);
+  if (width > thick * 1.2) {
+    const along = isAlong(w);
+    let solid: Rect[] = [{ x0: along ? w.x0 : w.z0, x1: along ? w.x1 : w.z1, z0: y0, z1: y1 }];
+    for (const o of OPENINGS) if (o.wall === family(w.id)) solid = solid.flatMap((q) => minus(q, { x0: o.a, x1: o.b, z0: o.y0, z1: o.y1 }));
+    for (const q of solid) leaf(b, w, along ? q.x0 : w.x0, along ? w.z0 : q.x0, along ? q.x1 : w.x1, along ? w.z1 : q.x1, q.z0, q.z1);
+  }
+  else b.hold(5).use(WALLPAINT[w.finish]).slab(w.x0, y0, w.z0, w.x1, y1, w.z1, 0).hold();
 }
 
 // ---------------------------------------------------------------- floors and ceilings
@@ -396,10 +401,10 @@ function floorsAndCeilings(p: Parts): void {
   }
   for (const c of COLUMNS) {
     const b = p.ground.at(c.x, 0, c.z).cut(99);
-    if (c.kind === 'birch') b.use(WOOD.birch).cyl(0, 0.12, 0, c.r, 1.5, 28).use(PAINT.graphite).cyl(0, 0, 0, c.r + 0.03, 0.12, 28);
+    if (c.kind === 'birch') b.hold(9).use(WOOD.birch).cyl(0, 0.12, 0, c.r, 1.5, 28).hold().use(PAINT.graphite).cyl(0, 0, 0, c.r + 0.03, 0.12, 28);
     else b.use(PAINT.sage).box(0, 0, 0, c.r * 2, 3.2, c.r * 2, 0.012).use(PAINT.amber).box(0, 0, 0, c.r * 2 + 0.03, 1.1, c.r * 2 + 0.03, 0.012);
     const t = p.high.at(c.x, 0, c.z);
-    if (c.kind === 'birch') t.cut(1.62).use(WOOD.birch).cyl(0, 1.62, 0, c.r, c.h - 1.62, 28);
+    if (c.kind === 'birch') t.cut(1.62).hold(9).use(WOOD.birch).cyl(0, 1.62, 0, c.r, c.h - 1.62, 28).hold();
     else t.cut(3.2).use(PAINT.sage).box(0, 3.2, 0, c.r * 2, c.h - 3.2, c.r * 2, 0.012);
   }
 }
@@ -469,7 +474,7 @@ function fixtures(p: Parts): void {
     const top = roofed ? SLAB_UNDER : l.level ? UPPER_Y + 3.5 : TRUSS_HEIGHT;
     if (l.shape === 'dome' || l.shape === 'pendant' || l.shape === 'globe' || l.shape === 'paper') {
       // A bedside globe sits on its table; everything else hangs.
-      if (l.y - base > 1.5) high.home().cut(Math.min(base + 2.9, l.y + 0.3)).use(PAINT.onyx).rod([l.x, l.y + 0.2, l.z], [l.x, top, l.z], 0.006, 0.006, 5);
+      if (l.shape !== 'globe' || l.y - base > 1.5) high.home().cut(Math.min(base + 2.9, l.y + 0.3)).use(PAINT.onyx).rod([l.x, l.y + 0.2, l.z], [l.x, top, l.z], 0.006, 0.006, 5);
       low.home().cut(99);
       if (l.shape === 'dome') {
         low.use(tint).lathe(l.x, l.y - 0.07, l.z, [[0.24, 0], [0.24, 0], [0.235, 0.05], [0.17, 0.155], [0.06, 0.215], [0.03, 0.27], [0, 0.27]], 26);
@@ -481,9 +486,10 @@ function fixtures(p: Parts): void {
         // A paper lamp is a stack of hoops with an opinion about draughts.
         const f = finish(0xfff1dc, 'fabric', 0.95, { glow: 1.7 });
         low.flag(FLAGS.LAMP).use(f);
+        const size = l.size ?? 1;
         for (let i = 0; i < 9; i++) {
-          const r = (k: number): number => 0.05 + 0.25 * Math.sin((Math.PI * (k + 0.35)) / 9.7);
-          low.lathe(l.x, l.y - 0.2 + i * 0.045, l.z, [[r(i), 0], [r(i) + 0.012, 0.022], [r(i + 1), 0.045]], 26);
+          const r = (k: number): number => size * (0.05 + 0.25 * Math.sin((Math.PI * (k + 0.35)) / 9.7));
+          low.lathe(l.x, l.y + (i * 0.045 - 0.2) * size, l.z, [[r(i), 0], [r(i) + 0.012 * size, 0.022 * size], [r(i + 1), 0.045 * size]], 26);
         }
         low.flag(0);
       } else low.flag(FLAGS.LAMP).use(finish(l.tint ?? 0xfff3df, 'plain', 0.6, { glow: 2 })).blob(l.x, l.y, l.z, 0.15, 0.15, 0.15, 0, 20).flag(0).use(PAINT.brass).cyl(l.x, l.y - 0.2, l.z, 0.05, 0.05, 12);

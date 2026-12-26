@@ -6,6 +6,8 @@
  * so a sale at 01:30 AM belongs to the day whose night shift made it.
  */
 export const TICKS_PER_DAY = 1440;
+/** Real seconds per in-game minute at normal speed. Longer than the 0.75 in spec section 2: at that rate a stroll is a sprint and every shoe slides. */
+export const TICK_SECONDS = 1.8;
 export const RUN_DAYS = 90;
 
 /** Offsets from 04:00, in minutes. */

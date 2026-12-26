@@ -44,6 +44,7 @@ import { type Level, ROOF_HEIGHT, STORE, UPPER_Y } from '../sim/layout.ts';
 import { type Feed, FEEDS, LAMPS, STRIPS } from './fixtures.ts';
 import { COMMON, DIMMER, LAMP_GRID, PLACE } from './glsl.ts';
 import { lin, U } from './materials.ts';
+import { compileTogether } from './surfaces.ts';
 
 const VOX = 0.25;
 /** The air is sampled every half metre of height, so the slab between the floors is exactly one cell and nothing leaks through it. */
@@ -147,7 +148,7 @@ export function lampTables(): void {
     if (l.aim) {
       const d = new Vector3(l.aim[0] - l.x, l.aim[1] - l.y, l.aim[2] - l.z).normalize();
       put(2, [d.x, d.y, d.z, l.cone ?? 0.8]);
-    } else put(2, [0, -1, 0, -1]);
+    } else put(2, [0, l.under ?? -1, 0, -1]);
     put(3, [l.room.x0, l.room.z0, l.room.x1, l.room.z1]);
   });
   lampPower = data.slice(n * 4, n * 8);
@@ -288,7 +289,7 @@ const TUBE: Record<Feed, readonly [number, number, number]> = {
   lobby: [1, 0.95, 0.86], showroom: [1, 0.93, 0.8], restaurant: [1, 0.94, 0.83], market: [1, 0.92, 0.79], warehouse: [0.93, 0.985, 1.03], tills: [1, 0.975, 0.93], staff: [0.95, 1, 0.93], outside: [1, 0.9, 0.75],
 };
 /** Strength of a warehouse high-bay, tuned by eye against the lamps. */
-const TUBE_POWER = 46;
+const TUBE_POWER = 13;
 
 function stripTable(): DataTexture {
   const n = STRIPS.length;
@@ -308,7 +309,7 @@ ${COMMON}
 ${PLACE}
 precision highp sampler3D;
 uniform sampler3D uVox, uA0, uA1, uB0, uB1, uD0, uD1, uD2, uD3;
-uniform highp sampler2D uLampData, uStripData; uniform int uLampN, uStripN, uPass; uniform float uLayer, uSpin, uLast; uniform vec3 uDims;
+uniform highp sampler2D uLampData, uStripData; uniform int uLampN, uStripN; uniform float uLayer, uSpin, uLast; uniform vec3 uDims;
 in vec2 vUv;
 layout(location = 0) out vec4 oA0; layout(location = 1) out vec4 oA1; layout(location = 2) out vec4 oB0; layout(location = 3) out vec4 oB1;
 const vec3 LO = vec3(${f(STORE.x0)}, 0., ${f(STORE.z0)}); const vec3 HI = vec3(${f(STORE.x1)}, ${f(VY * VOX)}, ${f(STORE.z1)});
@@ -330,7 +331,7 @@ void main() {
   // Slices run along z, so a layer is an x-y sheet.
   vec3 P = LO + (HI - LO) * vec3(vUv, (uLayer + .5) / uDims.z);
   oA0 = oA1 = oB0 = oB1 = vec4(0.);
-  if (uPass == 0) {
+#ifdef DIRECT
     // Straight from the tube and the bulb. Lamps only matter here for what they bounce; surfaces light themselves per pixel.
     vec3 c = vec3(0.), dir = vec3(0.);
     for (int i = 1; i < uLampN; i++) {
@@ -355,8 +356,7 @@ void main() {
       }
     }
     l = dot(c, LUM); oA0 = vec4(c, 0.); oA1 = vec4(l > 1e-5 ? dir / l : vec3(0.), 0.);
-    return;
-  }
+#else
   vec3 a = vec3(0.), b = vec3(0.), ad = vec3(0.), bd = vec3(0.), dd = vec3(0.); float day = 0.;
   float spin = h21(gl_FragCoord.xy + uLayer * 17.31 + uSpin * 5.7) * 6.2831;
   for (int i = 0; i < RAYS; i++) {
@@ -367,7 +367,7 @@ void main() {
       if (q.y <= .02) {
         vec3 h = vec3(q.x, .25, q.z), u = uvw(h);
         if (all(greaterThan(u, vec3(0.))) && all(lessThan(u, vec3(1.)))) {
-          vec3 alb = vec3(.33, .325, .31) * tr; vec4 a0 = texture(uA0, u), a1 = texture(uA1, u), b0 = texture(uB0, u), b1 = texture(uB1, u);
+          vec3 alb = vec3(.33, .325, .31) * tr; vec4 a0 = textureLod(uA0, u, 0.), a1 = textureLod(uA1, u, 0.), b0 = textureLod(uB0, u, 0.), b1 = textureLod(uB1, u, 0.);
           ra += alb * a0.rgb * lobe(a1.xyz, vec3(0., 1., 0.)); rb += alb * b0.rgb * lobe(b1.xyz, vec3(0., 1., 0.)); rd += alb.g * a0.a * lobe(vec3(b0.a, a1.a, b1.a), vec3(0., 1., 0.));
         } else rd += tr * skyAt(d);
         break;
@@ -375,7 +375,7 @@ void main() {
       if (any(lessThanEqual(q, LO)) || any(greaterThanEqual(q, HI))) { rd += tr * skyAt(d); break; }
       vec4 v = vox(q);
       if (v.a > .01) {
-        vec3 u = uvw(q - d * .42), alb = v.rgb * v.rgb * v.a * tr; vec4 a0 = texture(uA0, u), a1 = texture(uA1, u), b0 = texture(uB0, u), b1 = texture(uB1, u);
+        vec3 u = uvw(q - d * .42), alb = v.rgb * v.rgb * v.a * tr; vec4 a0 = textureLod(uA0, u, 0.), a1 = textureLod(uA1, u, 0.), b0 = textureLod(uB0, u, 0.), b1 = textureLod(uB1, u, 0.);
         ra += alb * a0.rgb * lobe(a1.xyz, -d); rb += alb * b0.rgb * lobe(b1.xyz, -d); rd += dot(alb, vec3(.333)) * a0.a * lobe(vec3(b0.a, a1.a, b1.a), -d);
         tr *= 1. - v.a; if (tr < .03) break;
       }
@@ -389,6 +389,7 @@ void main() {
   a += d0.rgb; ad += d1.xyz * dot(d0.rgb, LUM); if (uLast < .5) { b += d2.rgb; bd += d3.xyz * dot(d2.rgb, LUM); }
   dd /= max(day, 1e-4);
   oA0 = vec4(a, day); oA1 = vec4(ad / max(dot(a, LUM), 1e-4), dd.y); oB0 = vec4(b, dd.x); oB1 = vec4(bd / max(dot(b, LUM), 1e-4), dd.z);
+#endif
 }`;
 
 const SMOOTH = /* glsl */ `
@@ -397,7 +398,7 @@ precision highp sampler3D;
 uniform sampler3D uA0, uA1, uB0, uB1, uVox; uniform float uLayer; uniform vec3 uDims;
 in vec2 vUv;
 layout(location = 0) out vec4 oA0; layout(location = 1) out vec4 oA1; layout(location = 2) out vec4 oB0; layout(location = 3) out vec4 oB1;
-float solid(ivec3 c) { vec3 p = (vec3(c) + .5) / uDims; return texture(uVox, p).a; }
+float solid(ivec3 c) { vec3 p = (vec3(c) + .5) / uDims; return textureLod(uVox, p, 0.).a; }
 void main() {
   ivec3 c = ivec3(ivec2(gl_FragCoord.xy), int(uLayer)); ivec3 m = ivec3(uDims) - 1; vec4 a0 = vec4(0.), a1 = a0, b0 = a0, b1 = a0; float w = 0.;
   // Average with neighbours in open air; cells buried in a wall borrow from outside it.
@@ -445,39 +446,44 @@ export interface BakeQuality {
   bounces: number;
 }
 
-export async function bakeLight(renderer: WebGLRenderer, voxels: Voxels, q: BakeQuality, progress: (done: number) => void): Promise<void> {
+/** Everything the driver has to compile for the bake. Ask for it early and it is ready by the time the walls are up. */
+export interface BakeKit {
+  q: BakeQuality;
+  uniforms: Record<string, { value: unknown }>;
+  direct: ShaderMaterial;
+  bounce: ShaderMaterial;
+  smooth: ShaderMaterial;
+  ready: Promise<void>;
+}
+export function bakeKit(renderer: WebGLRenderer, q: BakeQuality): BakeKit {
+  const uniforms: BakeKit['uniforms'] = {};
+  for (const k of ['uVox', 'uA0', 'uA1', 'uB0', 'uB1', 'uD0', 'uD1', 'uD2', 'uD3', 'uStripData', 'uDims']) uniforms[k] = { value: null };
+  for (const k of ['uLampN', 'uStripN', 'uLast', 'uLayer', 'uSpin']) uniforms[k] = { value: 0 };
+  uniforms.uLampData = U.uLampData;
+  const make = (fragmentShader: string, defines: Record<string, number>): ShaderMaterial =>
+    new ShaderMaterial({ glslVersion: GLSL3, vertexShader: FULL_VERTEX, fragmentShader, uniforms, defines, depthTest: false, depthWrite: false, blending: NoBlending });
+  const kit = { q, uniforms, direct: make(GATHER, { DIRECT: 1 }), bounce: make(GATHER, { RAYS: q.rays }), smooth: make(SMOOTH, {}) };
+  const like = volume(4, 4, 4);
+  renderer.setRenderTarget(like);
+  const ready = compileTogether(renderer, [kit.direct, kit.bounce, kit.smooth]).then(() => like.dispose());
+  renderer.setRenderTarget(null);
+  return { ...kit, ready };
+}
+
+export async function bakeLight(renderer: WebGLRenderer, voxels: Voxels, kit: BakeKit, progress: (done: number) => void): Promise<void> {
+  const { q, uniforms } = kit;
+  await kit.ready;
   const nx = Math.round((STORE.x1 - STORE.x0) / q.cell);
   const ny = NY;
   const nz = Math.round((STORE.z1 - STORE.z0) / q.cell);
   const vox = voxels.texture();
   const tubes = stripTable();
   const quad = new Quad();
-  const dims = new Vector3(nx, ny, nz);
-  const slot = (): { value: unknown } => ({ value: null });
-  const uniforms = {
-    uVox: { value: vox },
-    uA0: slot(),
-    uA1: slot(),
-    uB0: slot(),
-    uB1: slot(),
-    uD0: slot(),
-    uD1: slot(),
-    uD2: slot(),
-    uD3: slot(),
-    uLampData: U.uLampData,
-    uLampN: { value: LAMPS.length + 1 },
-    uStripData: { value: tubes },
-    uStripN: { value: STRIPS.length },
-    uPass: { value: 0 },
-    uLast: { value: 0 },
-    uLayer: { value: 0 },
-    uSpin: { value: 0 },
-    uDims: { value: dims },
-  };
-  const make = (fragmentShader: string): ShaderMaterial =>
-    new ShaderMaterial({ glslVersion: GLSL3, vertexShader: FULL_VERTEX, fragmentShader, uniforms, defines: { RAYS: q.rays }, depthTest: false, depthWrite: false, blending: NoBlending });
-  const gather = make(GATHER);
-  const smooth = make(SMOOTH);
+  uniforms.uVox.value = vox;
+  uniforms.uDims.value = new Vector3(nx, ny, nz);
+  uniforms.uStripData.value = tubes;
+  uniforms.uLampN.value = LAMPS.length + 1;
+  uniforms.uStripN.value = STRIPS.length;
 
   const direct = volume(nx, ny, nz);
   let front = volume(nx, ny, nz);
@@ -506,19 +512,18 @@ export async function bakeLight(renderer: WebGLRenderer, voxels: Voxels, q: Bake
 
   read(back);
   [uniforms.uD0.value, uniforms.uD1.value, uniforms.uD2.value, uniforms.uD3.value] = back.textures;
-  await sweep(gather, direct);
+  await sweep(kit.direct, direct);
   [uniforms.uD0.value, uniforms.uD1.value, uniforms.uD2.value, uniforms.uD3.value] = direct.textures;
-  uniforms.uPass.value = 1;
   for (let b = 0; b < q.bounces; b++) {
     uniforms.uSpin.value = b;
     uniforms.uLast.value = b === q.bounces - 1 ? 1 : 0;
     read(b === 0 ? direct : back);
-    await sweep(gather, front);
+    await sweep(kit.bounce, front);
     [front, back] = [back, front];
   }
   for (let i = 0; i < 2; i++) {
     read(back);
-    await sweep(smooth, front);
+    await sweep(kit.smooth, front);
     [front, back] = [back, front];
   }
   [front, back] = [back, front];
@@ -530,8 +535,7 @@ export async function bakeLight(renderer: WebGLRenderer, voxels: Voxels, q: Bake
   for (const t of [back, direct]) t.dispose();
   vox.dispose();
   tubes.dispose();
-  gather.dispose();
-  smooth.dispose();
+  for (const m of [kit.direct, kit.bounce, kit.smooth]) m.dispose();
 }
 
 // ---------------------------------------------------------------- shadows

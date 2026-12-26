@@ -636,6 +636,13 @@ export const PARK = {
   road: { z0: 88, z1: 96, west: 90, east: 94, from: 150, to: -150 },
 } as const;
 
+/** Where the cars go. People keep to the edges of it, and cross it when they have to. */
+export const DRIVEWAYS: readonly Rect[] = [
+  ...PARK.lanes.map((z) => r(PARK.outX, z - 1.5, PARK.inX, z + 1.5)),
+  r(PARK.outX - 1.5, PARK.lanes[0] - 1.5, PARK.outX + 1.5, PARK.road.z0),
+  r(PARK.inX - 1.5, PARK.lanes[0] - 1.5, PARK.inX + 1.5, PARK.road.z0),
+];
+
 export interface Bay {
   id: number;
   x: number;

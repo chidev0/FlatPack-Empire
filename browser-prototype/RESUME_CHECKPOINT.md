@@ -1,5 +1,7 @@
 # Wave 2: resume here
 
+> **Out of date since 25 December 2026, evening.** Start with `HANDOFF_WAVE2.md`. The game runs now; the Wave 1 frame times at the end of this file are still the ones to compare with.
+
 Paused 25 December 2026 for the move to Windows. This file replaces the "Resume here" section of
 `WAVE2_CHECKPOINT.md`, which stays useful as background. Paths are relative to `browser-prototype/`.
 

@@ -137,6 +137,7 @@ uniform sampler2D uPoster;
 #endif
 #ifdef SKINNED
 in vec3 vNor;
+void dressed(inout Sf s, vec3 ln, float m, float seed, float dist);
 #endif
 layout(location = 0) out vec4 outColor;
 void main() {
@@ -147,7 +148,10 @@ void main() {
   float far = clamp(1. - distance(eye, vPos) / 34., 0., 1.);
   vec4 t = surfaceAt(layer, vLoc, ln, (flags & 1) != 0, vSeed, (layer == 2 || layer == 3 ? .5 : .85) * far, bent);
 #ifdef SKINNED
-  vec3 N = normalize(vNor); if (!gl_FrontFacing) N = -N;
+  vec3 N = normalize(vNor);
+  { // The weave was painted on the dummy; the slope between neighbouring pixels says which way it points now.
+    vec3 l1 = dFdx(vLoc), l2 = dFdy(vLoc), p1 = dFdx(vPos), p2 = dFdy(vPos), d = bent - ln; float a = dot(l1, l1), b = dot(l1, l2), c = dot(l2, l2), e = dot(d, l1), g = dot(d, l2), k = a * c - b * b;
+    if (k > 1e-18) { vec2 q = clamp(vec2(c * e - b * g, a * g - b * e) / k, -900., 900.); N = normalize(N + (p1 * q.x + p2 * q.y) * 2.3); } }
 #else
   vec3 N = normalize(vec3(bent.x * vRot.x + bent.z * vRot.y, bent.y, -bent.x * vRot.y + bent.z * vRot.x));
 #endif
@@ -155,7 +159,10 @@ void main() {
   vec3 base = toLinear(vCol.rgb); if ((flags & 8) != 0) base *= vTint.rgb;
   float m = t.z * 2.; s.alb = base * m;
   if (layer == 2 || layer == 3) s.alb = base * mix(vec3(1.), vec3(m, m * m * 1.0, m * m * m), .8);
-  s.rough = clamp(vSurf.z / 255. * t.w * 2., .05, 1.);
+  s.rough = clamp(vSurf.z / 255. * t.w * 2., .05, 1.); s.emit = vec3(0.);
+#ifdef SKINNED
+  dressed(s, ln, m, vSeed, distance(eye, vPos));
+#endif
 #ifdef CARTON
   // Tape over the seam and a printed label on the long faces.
   vec3 fa = vFace; float ay = abs(ln.y);
@@ -175,23 +182,27 @@ void main() {
   }
   float glow = vCol.a * 8.; vec3 group = vec3(1.);
   if ((flags & 32) != 0) group = uCeil; else if ((flags & 128) != 0) group = uLamp * dimmed(vPos).y;
+#ifdef SKINNED
+  s.emit *= .8;
+#else
   s.emit = base * glow * group;
+#endif
 #ifdef SKINNED
   // Dark coats on a grey floor disappear from a hundred metres up, so everyone is a little brighter there.
   s.alb = mix(s.alb, s.alb * 1.5 + .012, uCut);
 #endif
   if (uWet + uSnow > 0. && insideStore(vPos) < .5) { float up = smoothstep(.2, .8, N.y); s.alb *= 1. - .38 * uWet * (.35 + .65 * up); s.rough = mix(s.rough, .16, uWet * up * .8);
-    // Snow settles on anything flat and holds still.
-    float cap = uSnow * smoothstep(.55, .9, N.y + .22 * (fbm(vPos.xz * 1.9) - .5)); s.alb = mix(s.alb, vec3(.78, .82, .87), cap); s.rough = mix(s.rough, .95, cap); }
+#ifndef SKINNED
+    // Snow settles on anything flat that holds still.
+    float cap = uSnow * smoothstep(.55, .9, N.y + .22 * (fbm(vPos.xz * 1.9) - .5)) * step(.3, vSurf.z / 255.); s.alb = mix(s.alb, vec3(.78, .82, .87), cap); s.rough = mix(s.rough, .95, cap);
+#endif
+  }
   s.emit += vec3(.05, .13, .30) * edge * 1.6;
 #ifdef EXTRA
   EXTRA
 #endif
   vec3 c = shade(s, vPos, N, V, 1., false);
   float seed = vSeed;
-#ifdef SKINNED
-  seed = 0.;
-#endif
   outColor = vec4(haze(c, vPos, eye), glow > 1.5 ? 0. : inkOf(float(packed >> 4), seed));
 }`;
 
@@ -306,9 +317,9 @@ uniform float uLift;
 layout(location = 0) out vec4 outColor;
 void main() {
   cutEdge(vPos, vSurf.w * .1, vUp);
-  vec3 eye = cameraPosition - vec3(0., uLift * vUp, 0.), N = normalize(vLn), V = normalize(eye - vPos); if (dot(N, V) < 0.) N = -N;
+  vec3 eye = cameraPosition - vec3(0., uLift * vUp, 0.), N = normalize(vec3(vLn.x * vRot.x + vLn.z * vRot.y, vLn.y, -vLn.x * vRot.y + vLn.z * vRot.x)), V = normalize(eye - vPos); if (dot(N, V) < 0.) N = -N;
   float smear = fbm(vPos.xy * 1.3 + vPos.z) ; N = normalize(N + .012 * (smear - .5));
-  float f = .04 + .96 * pow(1. - max(dot(N, V), 0.), 5.); vec3 R = reflect(-V, N);
+  float f = .04 + .96 * pow(1. - max(dot(N, V), 0.), 5.);
   Sf s; s.alb = vec3(.02); s.rough = .06; s.metal = 0.; s.emit = vec3(0.); s.trans = 0.;
   vec3 c = shade(s, vPos, N, V, 1., false);
   float body = vCol.a * .9; vec3 tint = toLinear(vCol.rgb);
@@ -319,13 +330,13 @@ void main() {
   outColor = vec4(haze(c + (tint * body * .25 + slash * .05) * mix(uSkyLow, vec3(1.), .5), vPos, eye), a);
 }`;
 
-export function glass(upper = false): ShaderMaterial {
+export function glass(upper = false, instanced = false): ShaderMaterial {
   return new ShaderMaterial({
     glslVersion: GLSL3,
     vertexShader: VERTEX,
     fragmentShader: GLASS_FRAGMENT,
     uniforms: U,
-    defines: upper ? { UPPER: '' } : {},
+    defines: { ...(upper && { UPPER: '' }), ...(instanced && { INSTANCED: '' }) },
     transparent: true,
     depthWrite: false,
     side: DoubleSide,
@@ -376,6 +387,8 @@ void main() {
   vec2 pu = (vPos.xz - uPlanRect.xy) / uPlanRect.zw; bool mapped = all(greaterThan(pu, vec2(0.))) && all(lessThan(pu, vec2(1.)));
   int id = mapped ? int(texelFetch(uPlan, ivec2(pu * vec2(textureSize(uPlan, 0))), 0).r * 255. + .5) : ${GROUND.FIELD};
   vec4 plan = mapped ? texture(uPlan, pu) : vec4(0., 0., 1., 0.); float wear = plan.g, drift = plan.b;
+  // The beach: past the last kerb it is all shore, and the snow stops where the tide does.
+  if (UP < .5 && vPos.z > 97.5) { id = ${GROUND.SHORE}; drift *= smoothstep(-.62, -.12, vPos.y); }
   bool outside = id >= ${GROUND.ASPHALT}; float fade = clamp(1. - dist / 26., 0., 1.);
   vec4 t = surfaceAt(outside ? 12 : 1, vPos, N, false, 0., .4 * fade, bent); float m = t.z * 2.;
   float big = fbm(vPos.xz * .11), mid = fbm(vPos.xz * .6 + 9.);
@@ -486,6 +499,55 @@ export function water(soft: boolean, drip: number): ShaderMaterial {
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -6,
   });
+}
+
+// ---------------------------------------------------------------- the harbour
+
+/** Height of the water in the bay. */
+export const TIDE = -0.8;
+
+const SEA_FRAGMENT = /* glsl */ `
+${COMMON}
+${CUT}
+${LIGHTING}
+in vec3 vPos; flat in vec4 vSurf;
+layout(location = 0) out vec4 outColor;
+// Round plates of new ice, with the raised rims they get from bumping into one another.
+vec2 plates(vec2 p) {
+  vec2 i = floor(p), f = fract(p); float best = 9., tone = 0.;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 o = vec2(x, y); float d = length(o + .5 + (h22(i + o) - .5) * .62 - f) / (.40 + .20 * h21(i + o + 4.)); if (d < best) { best = d; tone = h21(i + o + 11.); } }
+  return vec2(best, tone);
+}
+void main() {
+  if (vPos.y < uClipY) discard;
+  vec3 V = cameraPosition - vPos; float dist = length(V); V /= dist;
+  // A wave thinner than a pixel stops being a shape and starts being a shimmer.
+  float foot = dist * .0011 / max(V.y, .03), lost = 0.; vec2 g = vec2(0.);
+  for (int i = 0; i < 6; i++) {
+    float k = float(i), f = .34 * pow(1.85, k), a = .050 * pow(.84, k), keep = clamp(1.6 - f * foot * 1.2, 0., 1.); vec2 d = normalize(vec2(sin(k * 2.2 + .5), .5 + cos(k * 1.4 - .3)));
+    g += d * a * keep * cos(dot(vPos.xz, d) * f + uTime * sqrt(9.8 * f) * .5 + 3. * vnoise(vPos.xz * f * .21 + k * 5.)); lost += a * a * (1. - keep * keep);
+  }
+  lost = sqrt(lost); vec3 N = normalize(vec3(g.x, 1., g.y)), R = reflect(-V, N); R.y = abs(R.y) + lost * 2.2; R = normalize(R);
+  float fr = .02 + .98 * pow(1. - clamp(max(dot(N, V), lost + .02), 0., 1.), 5.);
+  vec3 body = mix(vec3(.016, .040, .050), vec3(.030, .076, .082), fbm(vPos.xz * vec2(.03, .06) + uTime * .008)) * (uSkyTop * 1.5 + uSkyLow * .9);
+  vec3 c = mix(body, sky(R), fr);
+  float glint = max(dot(R, uSunDir), 0.); c += uSunColor * (pow(glint, 700.) * 5. + pow(glint, 60.) * .10);
+  // The marks an illustrator would make, and no more of them than that.
+  float mark = smoothstep(.80, .86, vnoise(vec2(vPos.x * .10 + uTime * .03, vPos.z * .55 - uTime * .05)) * .72 + vnoise(vec2(vPos.x * .31, vPos.z * 1.9)) * .30) * smoothstep(260., 90., dist);
+  c += mark * uSkyLow * .16;
+  // Slack water at the edge, and in a cold week a skin of ice on it.
+  float reach = vPos.z - 103.4 + 2.4 * (fbm(vPos.xz * .33) - .5); c += smoothstep(.9 + .5 * sin(uTime * .5 + vPos.x * .2), .1, abs(reach - .5)) * uSkyLow * .35;
+  float cold = uSnow * smoothstep(.45, .8, uSnow) * smoothstep(30., 2., reach + 26. * (fbm(vPos.xz * .045 + 3.) - .5));
+  if (cold > .01) {
+    vec2 q = plates(vPos.xz * .34 + vec2(uTime * .004, .03 * sin(uTime * .35 + vPos.x * .05))); float size = mix(.45, 1., cold), aa = clamp(fwidth(q.x), .01, .5);
+    float plate = smoothstep(size + aa, size - aa, q.x), rim = smoothstep(.22, .04, abs(q.x - size + .12)) * plate;
+    vec3 lit = uSkyTop * .72 + uSkyLow * .28 + uSunColor * max(uSunDir.y, 0.); c = mix(c, mix(vec3(.46, .54, .60), vec3(.74, .79, .84), q.y * .6 + rim * .5) * lit, plate * smoothstep(0., .12, cold));
+  }
+  outColor = vec4(haze(c * uGain, vPos, cameraPosition), .03);
+}`;
+
+export function sea(): ShaderMaterial {
+  return new ShaderMaterial({ glslVersion: GLSL3, vertexShader: FLOOR_VERTEX, fragmentShader: SEA_FRAGMENT, uniforms: U });
 }
 
 // ---------------------------------------------------------------- sky

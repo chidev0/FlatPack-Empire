@@ -4,7 +4,7 @@ import { CATALOG } from '../sim/catalog.ts';
 import { netOf, salesLastDays } from '../sim/economy.ts';
 import { turnBlocked } from '../sim/display.ts';
 import { flooding, LEAK } from '../sim/incidents.ts';
-import { DOORS, LANE, laneX, ZONES, type ZoneId } from '../sim/layout.ts';
+import { DOORS, LANE, laneX, type Level, ZONES, type ZoneId } from '../sim/layout.ts';
 import { waitWords } from '../sim/checkout.ts';
 import { nextTruckFor, truckAt } from '../sim/logistics.ts';
 import { zoneForSku } from '../sim/tasks.ts';
@@ -25,14 +25,20 @@ export interface Job {
   amount: string;
   state: 'idle' | 'busy' | 'hot' | 'done';
   icon: IconName;
-  look: { x: number; z: number } | null;
+  look: Spot | null;
   target: Target | null;
 }
+/** Somewhere to look. No level means the ground floor. */
+interface Spot {
+  x: number;
+  z: number;
+  level?: Level;
+}
 
-const TASK_ICON: Record<TaskKind, IconName> = { UNLOAD: 'truck', RESTOCK: 'box', MOVE_STOCK: 'up', EVACUATE: 'exit', ISOLATE_WATER: 'water', PUMP: 'pump', CLEAN: 'broom', REPAIR: 'wrench' };
-export const middle = (z: ZoneId): { x: number; z: number } => {
-  const { rect } = ZONES[z];
-  return { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2 };
+const TASK_ICON: Record<TaskKind, IconName> = { UNLOAD: 'truck', PUT_AWAY: 'down', INSPECT: 'eye', CARTS: 'cart', RESTOCK: 'box', MOVE_STOCK: 'up', EVACUATE: 'exit', ISOLATE_WATER: 'water', PUMP: 'pump', CLEAN: 'broom', REPAIR: 'wrench' };
+export const middle = (z: ZoneId): Required<Spot> => {
+  const { rect, level } = ZONES[z];
+  return { x: (rect.x0 + rect.x1) / 2, z: (rect.z0 + rect.z1) / 2, level };
 };
 
 export function jobs(s: SimState, limit: number): Job[] {
@@ -84,7 +90,7 @@ export class Tasks {
         const [title, detail] = [el('b', 'cut'), span('cut')];
         const row = button('task', [span('what', title, detail), gauge.el], () => {
           const now = jobs(hud.session.state, 20).find((x) => x.id === j.id) ?? j;
-          if (now.look) hud.show(now.look.x, now.look.z, now.target);
+          if (now.look) hud.show(now.look.x, now.look.z, now.target, now.look.level);
         });
         return { el: row, title, detail, set: gauge.set };
       },
@@ -121,7 +127,9 @@ export class Feed {
       (f) => {
         const when = el('time');
         const row = button(`news ${TONE_CLASS[f.tone]}`, [icon(FEED_ICON[f.icon]), span('what', el('b', 'cut', f.title), f.detail && span('cut', f.detail)), when], () => {
-          if (f.zone) hud.show(middle(f.zone).x, middle(f.zone).z, null);
+          if (!f.zone) return;
+          const at = middle(f.zone);
+          hud.show(at.x, at.z, null, at.level);
         });
         return { el: row, when };
       },
@@ -191,7 +199,7 @@ interface Alert {
   title: string;
   detail: string;
   since: number;
-  look: { x: number; z: number };
+  look: Spot;
   target: Target | null;
 }
 
@@ -199,13 +207,13 @@ export function alerts(s: SimState): Alert[] {
   const out: Alert[] = [];
   const f = s.flood;
   if (f && flooding(s)) out.push({ id: 'flood', tone: 'red', icon: 'water', title: f.isolated ? 'Water off, Bay 1 still wet' : 'Water in Bay 1', detail: `${s.stock.BAY1_LOW['BIRCH-PALLET'] ?? 0} birch pallets on the lower racks`, since: f.startedAt, look: { x: LEAK.x, z: LEAK.z }, target: { kind: 'rack', zone: 'BAY_1' } });
-  for (const p of s.spills) if (!p.cleaned) out.push({ id: `s${p.id}`, tone: 'orange', icon: 'broom', title: `Spill in ${ZONES[p.zone].label}`, detail: 'Needs cleaning', since: p.since, look: { x: p.x, z: p.z }, target: { kind: 'spill', id: p.id } });
+  for (const p of s.spills) if (!p.cleaned) out.push({ id: `s${p.id}`, tone: 'orange', icon: 'broom', title: `Spill in ${ZONES[p.zone].label}`, detail: 'Needs cleaning', since: p.since, look: { x: p.x, z: p.z, level: p.level }, target: { kind: 'spill', id: p.id } });
   for (const lane of s.lanes) {
     const at = { x: laneX(lane.id), z: LANE.headZ };
     if (lane.open && lane.longQueue) out.push({ id: `q${lane.id}`, tone: 'orange', icon: 'queue', title: `Checkout ${lane.id}`, detail: `Long queue, ${lane.queue.size()} waiting`, since: s.tick - Math.min(45, Math.round(lane.waitEstimate)), look: at, target: { kind: 'lane', id: lane.id } });
     else if (lane.open && lane.faultUntil > s.tick) out.push({ id: `x${lane.id}`, tone: 'amber', icon: 'wrench', title: `Checkout ${lane.id}`, detail: 'Scanner is failing', since: s.tick, look: at, target: { kind: 'lane', id: lane.id } });
   }
-  if (s.drones) out.push({ id: 'drones', tone: 'violet', icon: 'drone', title: `${s.drones.count} Pallas drones`, detail: `Filming Dock ${s.drones.dock}`, since: s.drones.since, look: { x: DOORS.dock[s.drones.dock - 1].x, z: 34 }, target: { kind: 'dock', id: s.drones.dock } });
+  if (s.drones) out.push({ id: 'drones', tone: 'violet', icon: 'drone', title: `${s.drones.count} Pallas drones`, detail: `Filming Dock ${s.drones.dock}`, since: s.drones.since, look: { x: DOORS.dock[s.drones.dock - 1].x, z: -34 }, target: { kind: 'dock', id: s.drones.dock } });
   for (const sku of Object.keys(CATALOG) as (keyof typeof CATALOG)[]) {
     if (sku === 'BIRCH-PALLET' && f && flooding(s)) continue;
     const c = CATALOG[sku];
@@ -216,7 +224,7 @@ export function alerts(s: SimState): Alert[] {
   }
   for (const dock of [1, 2, 3] as const) {
     const next = nextTruckFor(s, dock);
-    if (next && next.arrivesAt - s.tick < 45) out.push({ id: `d${next.id}`, tone: 'blue', icon: 'truck', title: 'Delivery', detail: `Truck at Dock ${dock} in ${next.arrivesAt - s.tick} min`, since: s.tick, look: { x: DOORS.dock[dock - 1].x, z: 30 }, target: { kind: 'dock', id: dock } });
+    if (next && next.arrivesAt - s.tick < 45) out.push({ id: `d${next.id}`, tone: 'blue', icon: 'truck', title: 'Delivery', detail: `Truck at Dock ${dock} in ${next.arrivesAt - s.tick} min`, since: s.tick, look: { x: DOORS.dock[dock - 1].x, z: -30 }, target: { kind: 'dock', id: dock } });
   }
   return out;
 }
@@ -234,7 +242,7 @@ export class Alerts {
       (a) => a.id,
       (a) => {
         const [title, detail, when] = [el('b', 'cut'), span('cut'), el('time')];
-        const row = button(`alert ${a.tone}`, [span('orb', icon(a.icon)), span('what', title, detail), when], () => hud.show(a.look.x, a.look.z, a.target));
+        const row = button(`alert ${a.tone}`, [span('orb', icon(a.icon)), span('what', title, detail), when], () => hud.show(a.look.x, a.look.z, a.target, a.look.level));
         return { el: row, title, detail, when };
       },
       (row, a) => {
@@ -266,7 +274,7 @@ export class WorkList {
       (j) => {
         const [title, detail, amount] = [el('b', 'cut'), span('cut'), el('time')];
         const gauge = bar('teal');
-        const row = button('job', [icon(j.icon), span('what', title, detail, gauge.el), amount], () => j.look && hud.show(j.look.x, j.look.z, j.target));
+        const row = button('job', [icon(j.icon), span('what', title, detail, gauge.el), amount], () => j.look && hud.show(j.look.x, j.look.z, j.target, j.look.level));
         return { el: row, title, detail, amount, set: gauge.set };
       },
       (row, j) => {
@@ -293,7 +301,7 @@ export class Delivery {
     this.rows = ([2, 1, 3] as const).map((dock) => {
       const [title, sub, side, extra] = [el('b'), span(), el('time'), span('extra')];
       const gauge = bar();
-      const row = button('berth', [span('what', title, sub, gauge.el, extra), side, icon('truck', 'l')], () => hud.show(DOORS.dock[dock - 1].x, 28, { kind: 'dock', id: dock }));
+      const row = button('berth', [span('what', title, sub, gauge.el, extra), side, icon('truck', 'l')], () => hud.show(DOORS.dock[dock - 1].x, -28, { kind: 'dock', id: dock }));
       return { dock, el: row, title, sub, side, extra, gauge };
     });
     this.count.style.display = 'inline-grid';

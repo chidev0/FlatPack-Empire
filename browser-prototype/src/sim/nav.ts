@@ -14,7 +14,7 @@
  */
 import { onUpperFloor, STAFF_AREAS, type Zone } from './layout.ts';
 import { inRect, segmentHits, type Level, type Rect } from './geometry.ts';
-import { DOORWAYS, FLIGHTS, floorOf, LIFT, STORE, ZONES, type ZoneId } from './layout.ts';
+import { DOORWAYS, DRIVEWAYS, FLIGHTS, floorOf, LIFT, PARK, STORE, ZONES, type ZoneId } from './layout.ts';
 import { OBSTACLES, obstaclesOn, type Obstacle } from './furniture.ts';
 import { POIS, type Poi } from './pois.ts';
 
@@ -185,6 +185,8 @@ for (const d of DOORWAYS) {
     if (open >= BODY) plant(d.level, x, z, open);
   }
 }
+// Between two rows of bumpers people walk at the edge, not where the cars are.
+for (const lane of PARK.lanes) for (const side of [-2.25, 2.25]) for (let x = PARK.outX + 2.4; x < PARK.inX - 2; x += 3) if (openness(0, x, lane + side) >= BODY) plant(0, x, lane + side, 2.4);
 {
   const PITCH = 1.1;
   const found: { level: Level; x: number; z: number; open: number; n: number }[] = [];
@@ -192,6 +194,7 @@ for (const d of DOORWAYS) {
     for (let z = area.z0; z <= area.z1; z += PITCH) {
       for (let x = area.x0; x <= area.x1; x += PITCH) {
         if (level === 1 && !onUpperFloor(x, z)) continue;
+        if (level === 0 && DRIVEWAYS.some((q) => inRect(q, x, z))) continue;
         let [px, pz] = [x, z];
         let open = openness(level, px, pz);
         if (open === 0) continue;

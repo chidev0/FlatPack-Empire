@@ -4,7 +4,8 @@ import { netOf } from '../sim/economy.ts';
 import { headcount, onDutyCount } from '../sim/staff.ts';
 import { shoppersInside } from '../sim/shoppers.ts';
 import { objective, REPUTATION_AXES } from '../sim/story.ts';
-import { clockMinute, dayOf, formatClock, RUN_DAYS, weekdayName } from '../sim/time.ts';
+import type { Mood } from '../render/mood.ts';
+import { dayOf, formatClock, RUN_DAYS, weekdayName } from '../sim/time.ts';
 import type { SimState } from '../sim/types.ts';
 import { bar, button, css, div, el, flag, span, text } from './dom.ts';
 import { count, money, percent, satisfaction, short, signed } from './format.ts';
@@ -109,10 +110,10 @@ export class TabletBar {
   private face = '';
   private stars = -1;
   private weather = '';
-  private readonly rain: () => number;
+  private readonly outside: () => Mood;
 
   constructor(hud: Hud) {
-    this.rain = () => hud.game.rain;
+    this.outside = () => hud.game.mood;
     this.speed = speedControl(hud);
     text(this.guests.b, 'shoppers inside');
     text(this.happy.b, 'satisfaction');
@@ -168,8 +169,8 @@ export class TabletBar {
     this.axes[1].set(r.people);
     this.axes[2].set(r.quality);
     text(this.clock, `${weekdayName(day)} ${formatClock(s.tick)}`);
-    const h = clockMinute(s.tick) / 60;
-    const w = h < 6 || h > 20.5 ? 'moon' : this.rain() > 0.4 ? 'rain' : 'sun';
+    const { rain, snowfall, daylight } = this.outside();
+    const w = snowfall > 0.35 ? 'snow' : rain > 0.4 ? 'rain' : daylight < 0.25 ? 'moon' : 'sun';
     if (w !== this.weather) {
       this.weather = w;
       this.sky.replaceChildren(icon(w));

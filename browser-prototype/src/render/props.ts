@@ -23,6 +23,7 @@ import { CLOTH, PAINT, WOOD } from './palette.ts';
 import { Pool } from './pool.ts';
 import { faceYaw, LEVELS } from './racks.ts';
 import { FREIGHT_FACE, labelFor, Prints, type PrintShop, TAIL_FACES } from './signs.ts';
+import { basketShape, carrierShape, mopShape, trayShape } from './handheld.ts';
 import { LAYER, type Stage } from './stage.ts';
 import { bagShape, bundleShape, CAR_KINDS, CAR_PAINT, carShape, cartonShape, cartShape, busShape, flatbedShape, forkliftShape, jackShape, palletShape, pramShape, truckShape } from './vehicles.ts';
 
@@ -254,6 +255,12 @@ export class Props {
   readonly pallets: Pool;
   /** Big soft shop bags. */
   readonly bags: Pool;
+  readonly baskets: Pool;
+  readonly carriers: Pool;
+  readonly trays: Pool;
+  readonly mops: Pool;
+  /** Everything above, for wiping the slate. */
+  private readonly live: Pool[];
   readonly trucks: Pool;
   private readonly truckSides: Mesh[] = [];
   private readonly cars: Pool[] = [];
@@ -348,6 +355,11 @@ export class Props {
     this.bundles = moving(new Pool(bundle, 70));
     this.pallets = moving(new Pool(pallet, 110));
     this.bags = moving(new Pool(bagShape().geometry(), 160));
+    this.baskets = moving(new Pool(basketShape().geometry(), 180));
+    this.carriers = moving(new Pool(carrierShape().geometry(), 200));
+    this.trays = moving(new Pool(trayShape().geometry(), 70));
+    this.mops = moving(new Pool(mopShape().geometry(), 12));
+    this.live = [this.carts, this.flatbeds, this.jacks, this.forklifts, this.prams, this.loads, this.bundles, this.pallets, this.bags, this.baskets, this.carriers, this.trays, this.mops];
     this.trucks = moving(new Pool(truckShape().geometry(), 4));
     for (const kind of CAR_KINDS) for (const open of [false, true]) this.cars.push(moving(new Pool(carShape(kind, open).geometry(), 124)));
     this.bus = moving(new Pool(busShape().geometry(), 1));
@@ -443,10 +455,10 @@ export class Props {
 
   /** Before anybody puts anything on wheels this frame. */
   begin(): void {
-    for (const p of [this.carts, this.flatbeds, this.jacks, this.forklifts, this.prams, this.loads, this.bundles, this.pallets, this.bags]) p.clear();
+    for (const p of this.live) p.clear();
   }
   end(): void {
-    for (const p of [this.carts, this.flatbeds, this.jacks, this.forklifts, this.prams, this.loads, this.bundles, this.pallets, this.bags]) p.flush();
+    for (const p of this.live) p.flush();
   }
 
   /** Follow the books. Returns true when something the slow shadow map cares about has changed. */

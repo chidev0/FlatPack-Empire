@@ -127,21 +127,29 @@ vec3 sky(vec3 d) {
 }
 const vec2 DISK[12] = vec2[12](vec2(-.326, -.406), vec2(-.840, -.074), vec2(-.696, .457), vec2(-.203, .621), vec2(.962, -.195), vec2(.473, -.480),
   vec2(.519, .767), vec2(.185, -.893), vec2(.507, .064), vec2(.896, .412), vec2(-.322, -.933), vec2(-.792, -.598));
+// Spelled with gradients of nothing: that is the only form Direct3D turns into a plain fetch.
+#define AT(m, c) textureGrad(m, c, vec2(0.), vec2(0.))
 float pcf(highp sampler2DShadow m, vec3 c, vec2 radius) {
   if (any(lessThan(c.xy, vec2(.001))) || any(greaterThan(c.xy, vec2(.999))) || c.z > 1.) return 1.;
 #ifdef SOFT_SHADOWS
   float a = ign(gl_FragCoord.xy) * 6.2831; mat2 r = mat2(cos(a), sin(a), -sin(a), cos(a)); float s = 0.;
-  for (int i = 0; i < 12; i++) s += texture(m, vec3(c.xy + r * DISK[i] * radius, c.z));
+  for (int i = 0; i < 12; i++) s += AT(m, vec3(c.xy + r * DISK[i] * radius, c.z));
   return s / 12.;
 #else
-  return texture(m, c);
+  return AT(m, c);
 #endif
 }
 // People and trolleys, as the ceiling sees them.
 float underfoot(vec3 P, vec3 N) { return pcf(uShadowD, (uShadowMatD * vec4(P + N * .03 + uKeyDir * .02, 1.)).xyz, vec2(uShadowTexel.y)); }
 // The winter sun, wherever a window lets it in.
 float sunlit(vec3 P, vec3 N) {
-  vec3 o = P + N * .045 + uSunDir * .03; float s = pcf(uShadowS, (uShadowMatS * vec4(o, 1.)).xyz, uShadowTexel.x * vec2(1., 1. / uShadowTall.x));
+#ifdef SKINNED
+  // Their shadow is cast by a plainer figure than the one being lit, so stand well clear of it.
+  vec3 o = P + N * .05 + uSunDir * .075;
+#else
+  vec3 o = P + N * .045 + uSunDir * .03;
+#endif
+  float s = pcf(uShadowS, (uShadowMatS * vec4(o, 1.)).xyz, uShadowTexel.x * vec2(1., 1. / uShadowTall.x));
   return s <= 0. ? 0. : min(s, pcf(uShadowM, (uShadowMatM * vec4(o, 1.)).xyz, uShadowTexel.z * vec2(1., 1. / uShadowTall.y)));
 }
 // The lamps near this square metre, each with its own cone and highlight.
@@ -158,7 +166,7 @@ void lamps(Sf s, vec3 P, vec3 N, vec3 V, vec3 F0, float shade, inout vec3 dif, i
       float dist = sqrt(d2); L /= dist;
       float fall = 1. - pow(dist / a.w, 4.); fall = fall * fall / (d2 + .09);
       if (d.w > -.5) fall *= smoothstep(d.w, mix(d.w, 1., .55), dot(-L, d.xyz));
-      else fall *= mix(1., .32, smoothstep(.1, .6, -L.y) * b.w);
+      else fall *= mix(1., .32, smoothstep(.1, .6, -L.y) * b.w) * (P.y < d.y ? .08 : 1.);
       float nl = dot(N, L); float wrap = s.trans * max(-nl, 0.) * .6; nl = max(nl, 0.);
       if (nl + wrap <= 0.) continue;
       float sh = mix(1., shade, .7 * max(L.y, 0.));
@@ -215,7 +223,8 @@ vec3 shade(Sf s, vec3 P, vec3 N, vec3 V, float soft, bool ground) {
 // Air: next to nothing indoors, whatever the coast is doing outdoors.
 uniform vec3 uHaze; uniform vec2 uHazeAmount;
 vec3 haze(vec3 c, vec3 P, vec3 eye) {
-  float d = distance(P, eye); bool in1 = insideStore(P) > .5;
+  // A wall lies exactly on the line between in and out, so ask about the air in front of it.
+  float d = distance(P, eye); bool in1 = insideStore(P + (eye - P) * (.05 / max(d, .05))) > .5;
   float k = 1. - exp(-max(d - 6., 0.) * (in1 ? uHazeAmount.x : uHazeAmount.y));
   return mix(c, (in1 ? uHaze : uSkyLow) * uGain, k);
 }

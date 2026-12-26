@@ -433,7 +433,7 @@ export class Build {
       if (i === 0 || m[0] * before[0] + m[1] * before[1] <= smooth) this.next();
       const [a, b] = [soften(before), soften(after)];
       const v = [this.vert(x0, y0, z0, a[0], a[1], 0, false), this.vert(x1, y1, z0, b[0], b[1], 0, false), this.vert(x1, y1, z1, b[0], b[1], 0, false), this.vert(x0, y0, z1, a[0], a[1], 0, false)];
-      this.idx.push(v[0], v[2], v[1], v[0], v[3], v[2]);
+      this.idx.push(v[0], v[1], v[2], v[0], v[2], v[3]);
     }
     const faces = ShapeUtils.triangulateShape(pts.map(([x, y]) => new Vector2(x, y)), []);
     this.next();

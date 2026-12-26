@@ -128,9 +128,11 @@ export function cabinShape(): { body: ReturnType<Build['geometry']>; door: Retur
   b.use(PAINT.brass).rod([w / 2 - 0.1, 0.98, -d / 2 + 0.15], [w / 2 - 0.1, 0.98, d / 2 - 0.15], 0.02, 0.02, 10);
   for (const x of [-1, 1]) for (const z of [-1, 1]) b.use(PAINT.graphite).box(x * (w / 2 - 0.03), 0, z * (d / 2 - 0.03), 0.05, 2.34, 0.05, 0.006);
   b.use(finish(0xfff0d8, 'plain', 0.6, { glow: 3.4 })).box(0, 2.325, 0, w * 0.6, 0.014, 0.16, 0.002);
+  // Two buttons on a birch post. Nobody has ever pressed only one of them.
+  b.use(WOOD.birch).box(-w / 2 + 0.12, 0.86, 0.98, 0.05, 0.36, 0.16, 0.01).use(PAINT.graphite).box(-w / 2 + 0.15, 0.9, 0.98, 0.02, 0.28, 0.11, 0.004);
+  b.use(finish(0xffc46a, 'plain', 0.5, { glow: 1.4 })).box(-w / 2 + 0.163, 1.07, 0.98, 0.012, 0.055, 0.055, 0.004).box(-w / 2 + 0.163, 0.96, 0.98, 0.012, 0.055, 0.055, 0.004);
   const q = new Build().home();
   q.use(PAINT.graphite).box(0, 0, 0, 0.04, 2.18, 0.06, 0.004).box(0, 0, 0.66, 0.04, 2.18, 0.06, 0.004).box(0, 0, 0.33, 0.04, 0.12, 0.7, 0.004).box(0, 2.1, 0.33, 0.04, 0.08, 0.7, 0.004);
-  q.use(finish(0xb9c9c6, 'plain', 0.2)).box(0, 0.12, 0.33, 0.012, 1.98, 0.62, 0.002);
   return { body: b.geometry(), door: q.geometry() };
 }
 

@@ -9,10 +9,10 @@ import { POIS, type Poi } from './pois.ts';
 import type { Lift, SimState, Walker } from './types.ts';
 
 /** Metres a minute, however late you are. */
-const ESCALATOR_PACE = 1.15;
+export const ESCALATOR_PACE = 1.15;
 /** Taking the escalator steps two at a time is frowned upon and effective. */
 const ON_THE_STEPS = 0.35;
-const STAIR_PACE = 0.62;
+const STAIR_PACE = 0.5;
 
 /** Move along the path for one minute. Returns true once the walker has arrived. */
 export function step(w: Walker, distance: number): boolean {

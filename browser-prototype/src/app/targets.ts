@@ -1,11 +1,11 @@
 /** Things in the store you can point at, from the floor or from above. */
 import type { Vector3 } from 'three';
 import type { Crowd } from '../render/crowd.ts';
-import { VALVE } from '../render/store.ts';
 import { DISPLAY_SIZE, displayRect } from '../sim/display.ts';
 import { flooding } from '../sim/incidents.ts';
-import { BAY1, BAY2, DOORS, inRect, LANE, LANE_COUNT, laneX, RACKS, rackRect, type Rect, STORE, ZONES, type ZoneId, zoneAt } from '../sim/layout.ts';
-import type { SimState } from '../sim/types.ts';
+import { SWITCHES } from '../sim/hands.ts';
+import { BAY1, BAY2, DOORS, inRect, LANE, LANE_COUNT, laneX, LIFT, type Level, RACKS, rackRect, type Rect, STORE, UPPER_Y, VALVE_AT, ZONES, type ZoneId, zoneAt } from '../sim/layout.ts';
+import type { Circuit, SimState } from '../sim/types.ts';
 
 export type Target =
   | { kind: 'staff'; id: string }
@@ -16,7 +16,10 @@ export type Target =
   | { kind: 'zone'; zone: ZoneId }
   | { kind: 'desk' }
   | { kind: 'valve' }
-  | { kind: 'spill'; id: number };
+  | { kind: 'spill'; id: number }
+  | { kind: 'switch'; id: Circuit }
+  /** The lift, and the floor you want it on. */
+  | { kind: 'lift'; id: Level; aboard: boolean };
 
 const nameOf = (t: Target): string => (t.kind === 'rack' || t.kind === 'zone' ? t.zone : 'id' in t ? String(t.id) : '');
 export const same = (a: Target | null, b: Target | null): boolean => a === b || (a !== null && b !== null && a.kind === b.kind && nameOf(a) === nameOf(b));
@@ -24,7 +27,7 @@ export const same = (a: Target | null, b: Target | null): boolean => a === b || 
 /** Outer box of an aisle or a bay, both racks of a bay together. */
 export function rackBox(zone: ZoneId): Rect & { h: number } {
   if (zone === 'BAY_1') return { x0: BAY1.backX - 0.65, x1: BAY1.frontX + 0.65, z0: BAY1.z0, z1: BAY1.z1, h: 6.6 };
-  if (zone === 'BAY_2') return { x0: BAY2.backX - 0.65, x1: BAY2.frontX + 0.65, z0: BAY2.z0, z1: BAY2.z1, h: 6.6 };
+  if (zone === 'BAY_2') return { x0: BAY2.x0, x1: BAY2.x1, z0: BAY2.z - 0.65, z1: BAY2.z + 0.65, h: 6.6 };
   const k = RACKS.find((r) => r.zone === zone);
   return k ? { ...rackRect(k), h: 6.6 } : { ...ZONES[zone].rect, h: 0 };
 }
@@ -44,19 +47,25 @@ export function anchorOf(t: Target, s: SimState, crowd: Crowd): { x: number; y: 
     case 'lane':
       return { x: laneX(t.id) + LANE.counterDx, y: 3.4, z: LANE.counterZ0 };
     case 'dock':
-      return { x: DOORS.dock[t.id - 1].x + 1.9, y: 4, z: STORE.z1 };
+      return { x: DOORS.dock[t.id - 1].x + 1.9, y: 4, z: STORE.z0 };
     case 'zone': {
-      const r = ZONES[t.zone].rect;
-      return { x: (r.x0 + r.x1) / 2, y: 1.5, z: (r.z0 + r.z1) / 2 };
+      const { rect: r, level } = ZONES[t.zone];
+      return { x: (r.x0 + r.x1) / 2, y: 1.5 + level * UPPER_Y, z: (r.z0 + r.z1) / 2 };
     }
     case 'desk':
       return { x: s.display.x, y: 1.5, z: s.display.z };
     case 'valve':
-      return { ...VALVE };
+      return { ...VALVE_AT };
     case 'spill': {
       const p = s.spills.find((q) => q.id === t.id);
       return p ? { x: p.x, y: 0.6, z: p.z } : null;
     }
+    case 'switch': {
+      const q = SWITCHES.find((k) => k.circuit === t.id);
+      return q ? { x: q.x, y: q.y, z: q.z } : null;
+    }
+    case 'lift':
+      return { x: LIFT.doorX, y: t.id * UPPER_Y + 1.6, z: LIFT.doorZ };
   }
 }
 
@@ -78,11 +87,11 @@ function hitBox(o: Vector3, d: Vector3, r: Rect, y0: number, y1: number): number
 }
 
 const TILL_BOX = (id: number): Rect => ({ x0: laneX(id) + LANE.counterDx - 0.6, x1: laneX(id) + LANE.counterDx + 0.6, z0: LANE.counterZ0, z1: LANE.counterZ1 });
-const DOCK_BOX = (id: number): Rect => ({ x0: DOORS.dock[id - 1].x - 1.85, x1: DOORS.dock[id - 1].x + 1.85, z0: STORE.z1 - 0.5, z1: STORE.z1 + 0.2 });
+const DOCK_BOX = (id: number): Rect => ({ x0: DOORS.dock[id - 1].x - 1.85, x1: DOORS.dock[id - 1].x + 1.85, z0: STORE.z0 - 0.2, z1: STORE.z0 + 0.5 });
 const RACK_ZONES: readonly ZoneId[] = ['AISLE_01', 'AISLE_02', 'AISLE_03', 'AISLE_04', 'AISLE_05', 'AISLE_06', 'BAY_1', 'BAY_2'];
 
 /** What the person on the floor is looking at and close enough to do something about. Without a crowd, people do not count. */
-export function pointFromFloor(o: Vector3, d: Vector3, s: SimState, crowd: Crowd | null): Target | null {
+export function pointFromFloor(o: Vector3, d: Vector3, s: SimState, crowd: Crowd | null, inLift = false): Target | null {
   let best: Target | null = null;
   let at = Infinity;
   const offer = (t: Target, distance: number, reach: number): void => {
@@ -96,11 +105,16 @@ export function pointFromFloor(o: Vector3, d: Vector3, s: SimState, crowd: Crowd
     const l = Math.hypot(dx, dy, dz);
     return l < reach && (dx * d.x + dy * d.y + dz * d.z) / l > spread ? l * 0.55 : Infinity;
   };
-  if (flooding(s) && !s.flood?.isolated) offer({ kind: 'valve' }, toward(VALVE.x, VALVE.y, VALVE.z, 2.7, 0.8), 3);
-  for (const p of s.spills) if (!p.cleaned) offer({ kind: 'spill', id: p.id }, toward(p.x, 0.1, p.z, 3.1, 0.78), 3);
+  if (flooding(s) && !s.flood?.isolated) offer({ kind: 'valve' }, toward(VALVE_AT.x, VALVE_AT.y, VALVE_AT.z, 2.7, 0.8), 3);
+  const here: Level = o.y > UPPER_Y ? 1 : 0;
+  if (inLift) return { kind: 'lift', id: here ? 0 : 1, aboard: true };
+  if (here === 0) for (const p of s.spills) if (!p.cleaned) offer({ kind: 'spill', id: p.id }, toward(p.x, 0.1, p.z, 3.1, 0.78), 3);
+  for (const q of SWITCHES) if (q.level === here) offer({ kind: 'switch', id: q.circuit }, toward(q.x, q.y, q.z, 2.6, 0.9), 3);
+  if (Math.abs(s.lift.y - here * UPPER_Y) > 0.1) offer({ kind: 'lift', id: here, aboard: false }, toward(LIFT.doorX, here * UPPER_Y + 1.2, LIFT.doorZ + 0.5, 2.8, 0.8), 3);
 
   const who = crowd?.pick(o, d, 5.2, 0.42);
   if (who) offer(who.staff ? { kind: 'staff', id: who.staff.id } : { kind: 'shopper', id: who.shopper?.id ?? 0 }, Math.hypot(who.x + who.dx - o.x, who.z + who.dz - o.z) - 0.3, 5.2);
+  if (here === 1) return best;
   offer({ kind: 'desk' }, hitBox(o, d, displayRect(s.display), 0, DISPLAY_SIZE.h), 3.4);
   for (let id = 1; id <= LANE_COUNT; id++) offer({ kind: 'lane', id }, hitBox(o, d, TILL_BOX(id), 0, 1.25), 3.4);
   for (const { id } of DOORS.dock) offer({ kind: 'dock', id }, hitBox(o, d, DOCK_BOX(id), 0, 4.2), 7.5);
@@ -109,10 +123,10 @@ export function pointFromFloor(o: Vector3, d: Vector3, s: SimState, crowd: Crowd
 }
 
 /** What is under the pointer on the tablet. People are small from up there, so they get a little extra room. */
-export function pointFromAbove(o: Vector3, d: Vector3, s: SimState, crowd: Crowd): { target: Target | null; x: number; z: number } {
-  const t = d.y < -1e-4 ? -o.y / d.y : 0;
+export function pointFromAbove(o: Vector3, d: Vector3, s: SimState, crowd: Crowd, storey: Level): { target: Target | null; x: number; z: number } {
+  const t = d.y < -1e-4 ? (storey * UPPER_Y - o.y) / d.y : 0;
   const [x, z] = [o.x + d.x * t, o.z + d.z * t];
-  const who = crowd.pick(o, d, t + 2, 0.62);
+  const who = crowd.pick(o, d, t + 2, 0.62, storey);
   if (who) return { target: who.staff ? { kind: 'staff', id: who.staff.id } : { kind: 'shopper', id: who.shopper?.id ?? 0 }, x, z };
   let best: Target | null = null;
   let at = t;
@@ -121,6 +135,10 @@ export function pointFromAbove(o: Vector3, d: Vector3, s: SimState, crowd: Crowd
     best = target;
     at = distance;
   };
+  if (storey === 1 && inRect({ x0: STORE.x0, x1: -4, z0: STORE.z0, z1: STORE.z1 }, x, z)) {
+    const room = zoneAt(x, z, 1);
+    return { target: room ? { kind: 'zone', zone: room } : null, x, z };
+  }
   for (const zone of RACK_ZONES) offer({ kind: 'rack', zone }, hitBox(o, d, rackBox(zone), 0, 6));
   for (let id = 1; id <= LANE_COUNT; id++) {
     offer({ kind: 'lane', id }, hitBox(o, d, TILL_BOX(id), 0, 1.3));
@@ -128,7 +146,7 @@ export function pointFromAbove(o: Vector3, d: Vector3, s: SimState, crowd: Crowd
   }
   for (const dock of DOORS.dock) {
     offer({ kind: 'dock', id: dock.id }, hitBox(o, d, DOCK_BOX(dock.id), 0, 4.3));
-    if (s.trucks.some((v) => v.dock === dock.id && (v.status === 'DOCKED' || v.status === 'EMPTY'))) offer({ kind: 'dock', id: dock.id }, hitBox(o, d, { x0: dock.x - 1.4, x1: dock.x + 1.4, z0: STORE.z1, z1: STORE.z1 + 18 }, 0, 3.9));
+    if (s.trucks.some((v) => v.dock === dock.id && (v.status === 'DOCKED' || v.status === 'EMPTY'))) offer({ kind: 'dock', id: dock.id }, hitBox(o, d, { x0: dock.x - 1.4, x1: dock.x + 1.4, z0: STORE.z0 - 18, z1: STORE.z0 }, 0, 3.9));
   }
   offer({ kind: 'desk' }, hitBox(o, d, displayRect(s.display), 0, DISPLAY_SIZE.h));
   if (best) return { target: best, x, z };

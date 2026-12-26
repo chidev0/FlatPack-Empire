@@ -3,7 +3,7 @@
  * clock behind it, and everything that is being said, asked or signed.
  * Knows nothing about pixels. The interface and the sound desk listen to it.
  */
-import { answer, type DeskItem, doIt, hear, issue, sign } from '../commands/desk.ts';
+import { answer, type DeskItem, doIt, hear, issue, type OwnHands, sign } from '../commands/desk.ts';
 import type { Outcome } from '../commands/dispatch.ts';
 import type { Intent, Tone } from '../commands/types.ts';
 import { type MargoLine, margoLine, stillTrue } from '../npc/margo.ts';
@@ -13,11 +13,9 @@ import { createScenario } from '../scenarios/index.ts';
 import type { LayoutId } from '../sim/display.ts';
 import type { Sim } from '../sim/engine.ts';
 import { staffById } from '../sim/tasks.ts';
-import { CLOSE_AT, minuteOfDay, OPEN_AT } from '../sim/time.ts';
+import { CLOSE_AT, minuteOfDay, OPEN_AT, TICK_SECONDS } from '../sim/time.ts';
 import type { Commitment, FeedEntry, ScenarioId, SimState } from '../sim/types.ts';
 
-/** Real seconds per in-game minute at normal speed (spec section 2). */
-export const TICK_SECONDS = 0.75;
 export const UNDO_SECONDS = 5;
 /** In-game minutes a radio line waits for a gap before it stops being news. */
 const OLD_NEWS = 25;
@@ -384,7 +382,7 @@ export class Session {
   }
 
   /** Something you do yourself, standing in front of it. */
-  hands(intent: 'LEND_HAND' | 'HELP_SHOPPER', slots: Record<string, unknown>): Outcome {
+  hands(intent: OwnHands, slots: Record<string, unknown> = {}): Outcome {
     const outcome = doIt(this.sim, intent, slots);
     this.tell('hands', outcome);
     this.listen();

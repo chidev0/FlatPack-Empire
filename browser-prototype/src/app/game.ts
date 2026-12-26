@@ -2,26 +2,39 @@
 import { Raycaster, Vector2, Vector3 } from 'three';
 import type { DeskItem } from '../commands/desk.ts';
 import { CameraRig } from '../render/camera.ts';
-import { Light } from '../render/mood.ts';
+import { Light, type Mood } from '../render/mood.ts';
 import { U } from '../render/materials.ts';
 import { Overlay } from '../render/overlay.ts';
 import { PaperTrail } from '../render/paper.ts';
 import type { Stage } from '../render/stage.ts';
+import { cabinHeight, cabinOpen } from '../render/ways.ts';
 import type { World } from '../render/world.ts';
 import { checkPlacement, DISPLAY_GRID, displayRect } from '../sim/display.ts';
-import { inRect } from '../sim/layout.ts';
-import { dayOf } from '../sim/time.ts';
+import { inRect, type Level, UPPER_Y } from '../sim/layout.ts';
+import { shopperById } from '../sim/checkout.ts';
+import { POOL } from '../sim/incidents.ts';
+import { staffById } from '../sim/tasks.ts';
 import type { Display, ScenarioId } from '../sim/types.ts';
+import { Guide } from './guide.ts';
 import { Input } from './input.ts';
 import { drawMarks, type Placing } from './marks.ts';
 import type { Session } from './session.ts';
+import { FAREWELL, nextIn, type Someone, Tail } from './tail.ts';
 import { pointFromAbove, pointFromFloor, same, type Target } from './targets.ts';
 
 /** Where you are standing when the scene opens. */
-const START: Record<ScenarioId, { x: number; z: number; yaw: number }> = {
-  'bay1-flood': { x: -34.4, z: 0.6, yaw: 0.22 },
-  'day-one': { x: 0.9, z: 27.6, yaw: Math.PI + 0.06 },
+const START: Record<ScenarioId, { x: number; z: number; yaw: number; level: Level }> = {
+  // At the end of the crossing, with the water coming down in front of you.
+  'bay1-flood': { x: 6.6, z: -3, yaw: -2.66, level: 0 },
+  // Outside, in the snow, with the eight o'clock people.
+  'day-one': { x: -31.2, z: 45, yaw: Math.PI + 0.1, level: 0 },
 };
+const smooth = (a: number, b: number, v: number): number => {
+  const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+/** How far the upper storey is raised out of the way, in metres. */
+const RAISED = 15;
 
 export interface Holding {
   target: Target;
@@ -46,7 +59,7 @@ export class Game {
   readonly rig = new CameraRig();
   readonly overlay: Overlay;
   readonly input: Input;
-  private readonly light = new Light();
+  readonly light = new Light();
   private readonly paper: PaperTrail;
   hover: Target | null = null;
   /** The card or person you have open. */
@@ -60,7 +73,12 @@ export class Game {
   steer: ((dx: number, dy: number) => void) | null = null;
   /** Takes over the camera, for the title. */
   shot: ((camera: Stage['camera'], time: number) => void) | null = null;
-  rain = 1;
+  /** A line on the floor to somewhere the player asked for. */
+  guide: Guide | null = null;
+  /** Somebody you are keeping an eye on, whether or not the camera is with them. */
+  tail: Tail | null = null;
+  /** What the weather is doing, for whoever wants to listen to it. */
+  mood: Mood = { rain: 0, snowfall: 0, snow: 0.9, cloud: 0, daylight: 1, open: 1, glare: 0 };
   time = 0;
   frames = 0;
   /** Off while something other than the clock is stepping frames. */
@@ -75,6 +93,7 @@ export class Game {
   private readonly ahead = new Vector3();
   private readonly size = { w: 1, h: 1 };
   private handHeld = false;
+  private pupil = 2;
 
   constructor(stage: Stage, world: World, session: Session) {
     this.stage = stage;
@@ -100,11 +119,11 @@ export class Game {
       },
       wheel: (delta) => {
         if (this.placing) this.turnDesk(delta > 0 ? 1 : -1);
-        else if (this.rig.mode === 'tablet') this.rig.zoom(delta * 0.0011);
+        else if (this.rig.mode === 'tablet' || this.along) this.rig.zoom(delta * 0.0011);
       },
       click: () => this.click(),
       doubleClick: () => {
-        if (this.rig.mode === 'tablet' && !this.placing && this.input.pointer.inside) this.goTo(this.ground.x, this.ground.z);
+        if (this.rig.mode === 'tablet' && !this.placing && this.input.pointer.inside) this.rig.focus(this.ground.x, this.ground.z, Math.min(64, this.rig.target.distance * 0.5));
       },
       wantsMouse: () => this.rig.mode === 'floor' && !this.shot,
     });
@@ -120,20 +139,13 @@ export class Game {
     crowd.reset();
     crowd.wet = scenario === 'bay1-flood';
     props.doorsReady(state);
-    this.selected = this.hover = this.placing = this.holding = null;
+    this.selected = this.hover = this.placing = this.holding = this.guide = this.tail = null;
     const at = START[scenario];
-    this.rig.snap('floor');
     this.rig.showAll();
-    this.rig.standAt(at.x, at.z, at.yaw);
-    this.rain = this.forecast();
-  }
-
-  /** Port Verran weather: wet on the day it matters, clear on the first morning, and a coin toss after that. */
-  private forecast(): number {
-    const day = dayOf(this.session.state.tick);
-    if (day === 54) return 1;
-    if (day === 1) return 0;
-    return (day * 7919) % 5 < 2 ? 0.85 : 0;
+    this.rig.standAt(at.x, at.z, at.yaw, at.level);
+    this.rig.show(at.level);
+    this.rig.snap('floor');
+    this.light.reset();
   }
 
   resize(w: number, h: number): void {
@@ -190,6 +202,8 @@ export class Game {
     else if (t.kind === 'spill') this.holding = { target: t, share: 0, seconds: 2.2 };
     else if (t.kind === 'lane' && this.session.state.lanes[t.id - 1].faultUntil > this.session.state.tick && this.rig.mode === 'floor') this.holding = { target: t, share: 0, seconds: 2.8 };
     else if (t.kind === 'desk' && this.rig.mode === 'floor') this.liftDesk();
+    else if (t.kind === 'switch') this.session.hands('SWITCH_LIGHT', { circuit: t.id, on: !this.session.state.lights[t.id] });
+    else if (t.kind === 'lift') this.session.hands('CALL_LIFT', { level: t.id });
     else this.select(same(this.selected, t) ? null : t);
   }
 
@@ -203,11 +217,45 @@ export class Game {
     if (this.selected && this.selected.kind !== 'staff' && this.selected.kind !== 'shopper') this.select(null);
   }
 
-  /** From the tablet: put me there. */
-  goTo(x: number, z: number, yaw?: number): void {
-    const turn = yaw ?? Math.atan2(x - this.rig.x, z - this.rig.z);
-    this.rig.standAt(x, z, turn);
+  /** Put the tablet away and follow the line. Your feet do the rest. */
+  lead(x: number, z: number, level: Level, label: string): void {
+    this.guide = new Guide(x, z, level, label);
     if (this.rig.mode === 'tablet') this.toggleView();
+  }
+
+  // ------------------------------------------------------------ keeping an eye on somebody
+
+  /** The camera is with them, not with you. You are still standing where you stood. */
+  get along(): boolean {
+    return this.tail !== null && this.rig.followed === this.tail.at;
+  }
+  /** Go along with a person. With nobody in particular in mind, whoever turns in at the gate next. */
+  follow(t: Target | null): Tail | null {
+    const { session, world } = this;
+    const s = session.state;
+    const staff = t?.kind === 'staff' ? staffById(s, t.id) : undefined;
+    const shopper = t?.kind === 'shopper' ? shopperById(s, t.id) : t ? undefined : nextIn(s);
+    const who: Someone | null = staff ? { kind: 'staff', staff } : shopper ? { kind: 'shopper', shopper } : null;
+    if (!who) return null;
+    const tail = new Tail(who);
+    // Nobody to look at: off shift, or the last one through the gate.
+    if (!tail.update(s, session.alpha, world.crowd, 0)) return null;
+    this.tail = tail;
+    this.rejoin();
+    return tail;
+  }
+  /** The camera goes along again, after a while in your own shoes. */
+  rejoin(): void {
+    if (!this.tail) return;
+    this.hover = this.holding = null;
+    this.select(null);
+    if (this.placing) this.cancelDesk();
+    this.rig.follow(this.tail.at);
+  }
+  /** Let them get on with their day. */
+  letGo(): void {
+    if (this.along) this.rig.follow(null);
+    this.tail = null;
   }
 
   // ------------------------------------------------------------ the feature desk
@@ -275,9 +323,14 @@ export class Game {
       return;
     }
     if (rig.mode === 'floor') {
+      // You cannot shake a hand from the other end of the building.
+      if (rig.followed || rig.elsewhere) {
+        this.hover = null;
+        return;
+      }
       stage.camera.getWorldDirection(this.ahead);
       // Somebody walking past does not take your hands off the wheel.
-      this.hover = this.placing ? null : pointFromFloor(stage.camera.position, this.ahead, session.state, this.holding && this.handHeld ? null : world.crowd);
+      this.hover = this.placing ? null : pointFromFloor(stage.camera.position, this.ahead, session.state, this.holding && this.handHeld ? null : world.crowd, rig.inLift);
       return;
     }
     if (!input.pointer.inside) {
@@ -286,7 +339,7 @@ export class Game {
     }
     this.ndc.set((input.pointer.x / this.size.w) * 2 - 1, 1 - (input.pointer.y / this.size.h) * 2);
     this.ray.setFromCamera(this.ndc, stage.camera);
-    const { target, x, z } = pointFromAbove(this.ray.ray.origin, this.ray.ray.direction, session.state, world.crowd);
+    const { target, x, z } = pointFromAbove(this.ray.ray.origin, this.ray.ray.direction, session.state, world.crowd, rig.storey);
     this.hover = this.placing ? null : target;
     this.ground.x = x;
     this.ground.z = z;
@@ -311,32 +364,55 @@ export class Game {
     const running = !session.paused && s.status === 'RUNNING';
 
     const still = this.shot !== null || this.face?.busy;
+    rig.cabin.liftY = cabinHeight(s.lift, session.alpha);
+    rig.cabin.liftOpen = cabinOpen(s.lift, session.alpha);
+    if (this.tail) {
+      this.tail.update(s, session.alpha, world.crowd, dt);
+      if (this.tail.gone > FAREWELL) this.letGo();
+    }
     rig.update(stage.camera, still ? { forward: 0, right: 0, run: false } : this.input.motion(), dt, s);
     if (this.shot) this.shot(stage.camera, this.time);
     const cut = this.shot ? 0 : rig.cut;
     const lift = this.shot ? 0 : rig.lift;
+    const apart = this.shot ? 0 : rig.apart;
+    const eye = stage.camera.position;
     U.uCut.value = cut;
-    U.uHazeAmount.value = 1 - cut;
-    stage.focus = this.shot ? { x: stage.camera.position.x, z: stage.camera.position.z, radius: 26 } : rig.centre();
+    U.uLift.value = apart * RAISED;
+    U.uGone.value = smooth(0.12, 0.92, apart);
+    U.uCastUp.value = this.shot ? (eye.y > UPPER_Y ? 1 : 0) : rig.showing;
+    if (this.shot) {
+      stage.camera.getWorldDirection(this.ahead);
+      stage.focus = { x: eye.x + this.ahead.x * 14, y: eye.y > UPPER_Y ? UPPER_Y : 0, z: eye.z + this.ahead.z * 14, radius: 28 };
+    } else stage.focus = rig.centre();
+    // Water shows you the ceiling, and yourself, but only when it is close enough to matter.
+    stage.mirrored = cut < 0.5 && eye.y < UPPER_Y - 0.4 && ((s.flood !== null && !s.flood.resolvedAt && Math.hypot(eye.x - POOL.x, eye.z - POOL.z) < 26) || s.spills.some((p) => !p.cleaned && Math.hypot(eye.x - p.x, eye.z - p.z) < 12));
     stage.aoRadius = 0.55 + lift * 0.75;
     stage.post.finish.uniforms.uTilt.value = lift * 0.32;
     stage.post.finish.uniforms.uFlash.value = rig.travelling ? Math.max(0, 1 - Math.abs(cut - 0.42) * 3.2) * 0.05 : 0;
 
-    const wet = this.forecast();
-    this.rain += (wet - this.rain) * (1 - Math.exp(-dt * 0.35));
-    const { open } = this.light.update(s, dt, this.rain, cut);
+    stage.post.finish.uniforms.uVeil.value = this.shot ? 0 : smooth(0, 1, rig.veil);
+
+    const mood = (this.mood = this.light.update(s, running ? dt * Math.max(1, session.speed) : dt, cut, eye));
+    const { open, glare } = mood;
+    world.tubes(this.light.tubes);
     // Eyes get used to the dark.
-    if (!this.shot) stage.post.exposure.value = 2 + (s.night.open ? 1 - open : 0) * 0.9;
+    if (!this.shot) this.pupil += (2 + ((1 - open) * 1.1 - glare * 0.72) * (1 - cut) - this.pupil) * (1 - Math.exp(-dt * 1.1));
+    if (!this.shot) stage.post.exposure.value = this.pupil;
     this.point();
     this.work(dt);
     this.carryDesk();
 
     const live = running ? dt * (session.skipping ? 3 : Math.min(2.2, session.speed)) : 0;
-    if (world.props.update(s, Math.max(live, dt * 0.001), this.time)) stage.touchFixed();
+    world.props.begin();
+    if (world.props.update(s, session.alpha, Math.max(live, dt * 0.001), this.time)) stage.touchFixed();
     if (this.placing) world.props.showDesk(this.placing.at);
-    world.crowd.update(s, session.alpha, dt, running, stage.camera.position, stage.camera, lift < 0.3 && !this.shot ? { x: rig.x, z: rig.z } : null);
+    const you = lift < 0.3 && !this.shot ? { x: rig.x, y: rig.ground, z: rig.z } : null;
+    world.crowd.update(s, session.alpha, dt, running ? session.speed : 0, eye, stage.camera, you);
+    world.props.end();
+    world.ways.update(s, session.alpha, dt, world.crowd.list, you);
     world.effects.hands = world.crowd.lanterns;
-    world.effects.update(s, running ? dt : dt * 0.25, this.time, this.rain, cut, stage.camera);
+    world.effects.update(s, running ? dt : dt * 0.25, this.time, mood, cut, stage.camera);
+    if (this.guide && rig.mode === 'floor' && !rig.travelling && this.guide.update(rig.x, rig.ground, rig.z, rig.level, dt)) this.guide = null;
     this.paper.update(s);
     const from = s.display.from;
     if (from) {
@@ -345,7 +421,7 @@ export class Game {
     } else world.patch.set(0, 0, 0, 0);
 
     overlay.begin();
-    if (!this.shot) drawMarks(overlay, { session, rig, crowd: world.crowd, hover: this.hover, selected: this.selected, placing: this.placing, time: this.time });
+    if (!this.shot) drawMarks(overlay, { session, rig, crowd: world.crowd, hover: this.hover, selected: this.selected, placing: this.placing, guide: rig.mode === 'floor' ? this.guide : null, time: this.time });
     overlay.end(this.time, dt, stage.camera, this.size.w);
     stage.render(this.time);
     this.face?.frame(dt);

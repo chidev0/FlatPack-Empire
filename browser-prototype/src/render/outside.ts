@@ -92,7 +92,7 @@ export function buildOutside(p: Parts): void {
     const x = PARK.x0 + (gap + 0.5) * PARK.pitch;
     for (const z of [64, 69.6]) b.home().use(KERB).slab(x - 1.2, 0, z - 2.3, x + 1.2, 0.13, z + 2.3, 0.05);
   }
-  const heaps: [number, number, number][] = [[-39.6, 50.4, 1.5], [-39.2, 66.8, 1.9], [55.2, 66.8, 1.7], [54.4, 50.6, 1.3], [53, 84.6, 1.5], [-37, 84.7, 1.2], [58.8, 40.2, 1.6], [-43.4, 38, 1.4], [50.2, -52.6, 1.8], [3.4, -58.4, 1.5]];
+  const heaps: [number, number, number][] = [[-46, 51, 1.5], [-46.4, 66.4, 1.9], [62.6, 66.4, 1.7], [54.4, 50.6, 1.3], [52, 84.6, 1.4], [-44.6, 83.6, 1.2], [58.8, 40.2, 1.6], [-43.4, 38, 1.4], [50.2, -52.6, 1.8], [3.4, -58.4, 1.5]];
   for (const [x, z, h] of heaps) for (let i = 0; i < 4; i++) b.at(x, 0, z).use(DRIFT).blob((r() - 0.5) * h * 2.2, h * 0.12, (r() - 0.5) * h * 1.5, h * (0.8 + r() * 0.5), h * (0.34 + r() * 0.3), h * (0.7 + r() * 0.4), 0.2, 12, i + Math.round(x * 3));
 
   for (const [i, q] of CART_SHELTERS.entries()) {

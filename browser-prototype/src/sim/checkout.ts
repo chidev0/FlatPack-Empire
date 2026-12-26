@@ -9,7 +9,7 @@ import { noteSold } from './inventory.ts';
 import { LANE_COUNT, WIDE_LANES } from './layout.ts';
 import { feed } from './log.ts';
 import { type Poi, poi, queueAt, queueSlot, SLOT_PITCH } from './pois.ts';
-import { afterTills } from './shoppers.ts';
+import { afterTills, jot } from './shoppers.ts';
 import { ArrayQueue } from './structures.ts';
 import { staffById } from './tasks.ts';
 import { CREW } from './nav.ts';
@@ -20,9 +20,8 @@ export const SELF_SERVICE = 'self-service';
 /** You, in a borrowed tabard. */
 export const MANAGER = 'manager';
 
-/** Metres of floor each customer takes up in a line. */
-const LENGTH: Record<Trolley, number> = { none: 0.85, basket: 0.9, cart: 1.55, flatbed: 2.1 };
-export const roomInLine = (s: Pick<Shopper, 'trolley' | 'party'>): number => LENGTH[s.trolley] + (s.party.length > 1 ? 0.35 : 0);
+/** Metres each customer keeps between themselves and whoever is ahead: a trolley is pushed, so it goes in front. */
+const AHEAD: Record<Trolley, number> = { none: 0.85, basket: 0.9, cart: 1.65, flatbed: 2 };
 
 export const createLanes = (): Lane[] =>
   Array.from({ length: LANE_COUNT }, (_, i) => ({
@@ -92,17 +91,20 @@ export function joinLane(state: SimState, lane: Lane, shopper: Shopper): void {
   shopper.state = 'queued';
   shopper.lane = lane.id;
   shopper.queuedAt = state.tick;
+  jot(state, shopper, 'line', { n: lane.id });
 }
 
 const eachWaiting = (state: SimState, lane: Lane, visit: (s: Shopper, back: number) => void): number => {
-  let back = 0;
+  // The first trolley stops at the line on the floor, not the first shoes.
+  let back = -AHEAD.none;
   for (let i = 0; i < lane.queue.size(); i++) {
     const s = shopperById(state, lane.queue.slots[(lane.queue.front + i) % lane.queue.capacity] as number);
     if (!s) continue;
+    back += AHEAD[s.trolley];
     visit(s, back);
-    back += roomInLine(s);
+    if (s.party.length > 1) back += 0.35;
   }
-  return back;
+  return back + AHEAD.none;
 };
 
 /** Where the next person would stand. */
@@ -147,6 +149,7 @@ function complete(state: SimState, lane: Lane, shopper: Shopper): void {
   // The basket stays; a paper bag goes.
   if (shopper.trolley === 'basket') shopper.trolley = 'none';
   shopper.spent += total;
+  jot(state, shopper, 'paid', { n: lane.id, paid: total, waited: state.tick - shopper.queuedAt });
   shopper.mood = clamp01(shopper.mood + 0.04);
   shopper.lane = 0;
   shopper.thought = shopper.mood > 0.6 ? 'Home by tonight. Building it by Sunday.' : 'Finally. Let’s just get to the car.';

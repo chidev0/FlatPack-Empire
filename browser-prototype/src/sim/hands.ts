@@ -11,10 +11,10 @@ import { MANAGER } from './checkout.ts';
 import { bookIncidental } from './economy.ts';
 import { homeFor, noteShelved, putAway } from './inventory.ts';
 import { flooding, isolateWater } from './incidents.ts';
-import { LANE_COUNT } from './layout.ts';
+import { LANE_COUNT, type Level, UPPER_Y } from './layout.ts';
 import { feed, say } from './log.ts';
 import { cage, check, closeStory, pickUp, returnToTruck, setDown, takeFromTruck, truckAt } from './logistics.ts';
-import { guide, indoors, react } from './shoppers.ts';
+import { guide, indoors, jot, react } from './shoppers.ts';
 import { unseat } from './staff.ts';
 import { finishTask, freeSlot, isLive, liveTask, openTask, SLOT_BASE, staffById } from './tasks.ts';
 import { CLOSE_AT, minuteOfDay, OPEN_AT } from './time.ts';
@@ -69,10 +69,14 @@ export function helpShopper(state: SimState, id: number, how: Kindness): HandsOn
   if (s.helped) return didNot('You already helped them. Twice is hovering');
   if (how === 'show') {
     const { ok, text } = guide(state, s);
-    if (ok) s.helped = true;
+    if (ok) {
+      s.helped = true;
+      jot(state, s, 'helped', { n: 0 });
+    }
     return { ok, text };
   }
   s.helped = true;
+  jot(state, s, 'helped', { n: how === 'coffee' ? 2 : 1 });
   if (how === 'coffee') {
     bookIncidental(state, 4_00);
     react(s, 'Free coffee. All right, I take back some of it.', 0.2);
@@ -217,12 +221,26 @@ export { SLOT_BASE };
 
 export const CIRCUITS: readonly Circuit[] = ['lobby', 'showroom', 'restaurant', 'market', 'warehouse', 'tills'];
 
+/**
+ * Where you find each lever, coming in: the lobby by the doors, the showroom at
+ * the top of the escalator, the warehouse on the balcony rail, so the racks come
+ * on row by row in front of whoever pulls it. `yaw` is the way the plate faces.
+ */
+export const SWITCHES: readonly { circuit: Circuit; x: number; y: number; z: number; yaw: number; level: Level }[] = [
+  { circuit: 'lobby', x: -29, y: 1.32, z: 25, yaw: -Math.PI / 2, level: 0 },
+  { circuit: 'showroom', x: -34, y: UPPER_Y + 1.32, z: 12.98, yaw: 0, level: 1 },
+  { circuit: 'restaurant', x: -7.4, y: UPPER_Y + 1.32, z: 17.18, yaw: 0, level: 1 },
+  { circuit: 'market', x: -22.9, y: 1.32, z: 5.865, yaw: 0, level: 0 },
+  { circuit: 'tills', x: 4.4, y: 1.18, z: 24, yaw: Math.PI, level: 0 },
+  { circuit: 'warehouse', x: -4.2, y: UPPER_Y + 1.1, z: 8.3, yaw: -Math.PI / 2, level: 1 },
+];
+
 export function throwSwitch(state: SimState, circuit: Circuit, on: boolean): HandsOn {
   if (state.lights[circuit] === on) return didNot(on ? 'Already on' : 'Already off');
   state.lights[circuit] = on;
-  return did(on ? `${NAME[circuit]} lights on` : `${NAME[circuit]} lights off`);
+  return did(on ? `${CIRCUIT_NAME[circuit]} lights on` : `${CIRCUIT_NAME[circuit]} lights off`);
 }
-const NAME: Record<Circuit, string> = { lobby: 'Lobby', showroom: 'Showroom', restaurant: 'Restaurant', market: 'Market hall', warehouse: 'Warehouse', tills: 'Checkout' };
+export const CIRCUIT_NAME: Record<Circuit, string> = { lobby: 'Lobby', showroom: 'Showroom', restaurant: 'Restaurant', market: 'Market hall', warehouse: 'Warehouse', tills: 'Checkout' };
 
 /** If the manager is still having coffee at a quarter to eight, somebody else does it. */
 export function tickLights(state: SimState): void {

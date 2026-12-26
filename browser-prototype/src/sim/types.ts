@@ -100,6 +100,21 @@ export interface Companion {
   look: number;
 }
 
+/** One line of a visit. The sim writes down what happened; how to put it is up to whoever reads it out. */
+export interface Moment {
+  at: number;
+  what: 'came' | 'in' | 'look' | 'trolley' | 'eat' | 'got' | 'without' | 'line' | 'paid' | 'gaveUp' | 'returned' | 'lost' | 'helped' | 'out' | 'packed';
+  /** Where they were standing, as an index into the places people stand. */
+  place: number;
+  sku?: Sku;
+  /** The pallet it came in on, the checkout, or how many: whichever the line is about. */
+  n?: number;
+  /** What it cost, or how long it took, in minutes. */
+  paid?: Cents;
+  waited?: number;
+  why?: MissReason;
+}
+
 export interface Shopper extends Walker {
   id: number;
   name: string;
@@ -141,6 +156,8 @@ export interface Shopper extends Walker {
   helped: boolean;
   /** Tick they first found no way through, 0 while they know where they are going. */
   lostAt: number;
+  /** Everything that has happened to them today, oldest first. */
+  diary: Moment[];
 }
 
 /** A car on the premises. It arrives, it waits, and it leaves lower on its springs. */
@@ -157,6 +174,8 @@ export interface Car {
   length: number;
   /** The first so many metres are in reverse. */
   backs: number;
+  /** Minutes spent waiting for somebody else. */
+  held: number;
   boot: boolean;
   load: Sku[];
 }

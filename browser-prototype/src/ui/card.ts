@@ -6,7 +6,7 @@ import { CATALOG, type Sku } from '../sim/catalog.ts';
 import { CONFIG } from '../sim/config.ts';
 import { checkPlacement, LAYOUTS } from '../sim/display.ts';
 import { shelfPrice } from '../sim/economy.ts';
-import { couldHelp } from '../sim/hands.ts';
+import { CIRCUIT_NAME, couldHelp } from '../sim/hands.ts';
 import { flooding } from '../sim/incidents.ts';
 import { incoming, nextTruckFor, truckAt } from '../sim/logistics.ts';
 import { fillRatio, reserveUnits, shelfUnits } from '../sim/inventory.ts';
@@ -37,6 +37,7 @@ const PRODUCT: Record<Sku, string> = {
   'LAMP-40': 'task lamp',
   'BIRCH-PALLET': 'birch pallet',
   'BISTRO-PLATE': 'hot plate',
+  'CUP-06': 'set of six cups',
 };
 const an = (w: string): string => `${/^[aeiou]/.test(w) ? 'an' : 'a'} ${w}`;
 const NEED_ICON: Partial<Record<Sku, IconName>> = { 'DESK-120': 'desk', 'BISTRO-PLATE': 'coffee', 'LAMP-40': 'bolt' };
@@ -55,7 +56,11 @@ const needs = (s: Shopper): { icon: IconName; label: string; note: string; cls: 
   return rows.slice(0, 5);
 };
 
-const DOING: Record<Shopper['state'], string> = { walking: 'Looking around', looking: 'Looking', picking: 'At the shelves', ordering: 'Ordering food', eating: 'Having lunch', toQueue: 'Heading for the tills', queued: 'In line', paying: 'Paying', atReturns: 'At the returns desk', leaving: 'On the way out', outside: 'Gone' };
+const DOING: Record<Shopper['state'], string> = {
+  riding: 'On the way here', arriving: 'Just arrived', waiting: 'Waiting for the doors', walking: 'Looking around', fetching: 'Getting a trolley', looking: 'Looking', picking: 'At the shelves',
+  inLine: 'In the lunch line', ordering: 'Ordering food', eating: 'Having lunch', toQueue: 'Heading for the tills', queued: 'In line', paying: 'Paying', atReturns: 'At the returns desk', lost: 'Lost',
+  leaving: 'On the way out', outside: 'Walking to the car park', loading: 'Loading the car', cartBack: 'Taking the trolley back', seated: 'Off home',
+};
 
 export function staffDoing(s: SimState, p: Staff): string {
   if (p.leftOnDay) return `Left on Day ${p.leftOnDay}`;
@@ -88,7 +93,7 @@ function shopperCard(hud: Hud, id: number): CardView {
     el: div('glass card', el('section', 'who', div('grow', state, name)), el('section', '', el('h4', '', 'Mood'), m.el), el('section', '', el('h4', '', 'Needs'), list), el('section', '', el('h4', '', 'Thought'), thought), help, close(hud)),
     update: (s) => {
       const x = shopperById(s, id);
-      if (!x || x.state === 'outside') return false;
+      if (!x || x.state === 'seated') return false;
       text(name, x.name);
       text(state, `${x.kind === 'guest' ? 'Night guest' : 'Customer'} · ${DOING[x.state]}`);
       m.set(x.mood);
@@ -430,6 +435,10 @@ export function promptFor(s: SimState, t: Target): { text: string; hold: boolean
       return { text: 'Mop it up', hold: true, note: '' };
     case 'zone':
       return { text: ZONES[t.zone].label, hold: false, note: '' };
+    case 'switch':
+      return { text: s.lights[t.id] ? 'Lights off' : 'Lights on', hold: false, note: CIRCUIT_NAME[t.id] };
+    case 'lift':
+      return { text: s.lift.calls[t.id] ? (t.aboard ? 'Doors closing' : 'It’s coming') : !t.aboard ? 'Call the lift' : t.id === 1 ? 'Go up' : 'Go down', hold: false, note: !t.aboard ? '' : t.id === 1 ? 'Showroom' : 'Market hall' };
   }
 }
 
